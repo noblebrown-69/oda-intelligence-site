@@ -1,0 +1,7 @@
+*.env
+!server/env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.zip
+*~
