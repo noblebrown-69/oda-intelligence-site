@@ -22,7 +22,7 @@ function ok(c, m) { if (c) pass++; else { fail++; console.log('FAIL', m); } }
 class Node {
   constructor(tag) { this.tagName = tag; this.children = []; this.attrs = {}; this.className = ''; this._text = ''; this.listeners = {}; this.value = ''; this.checked = false; }
   appendChild(c) { this.children.push(c); return c; }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') this.id = String(v); }
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
   focus() {}
   get textContent() { return this.tagName === '#text' ? this._text : this.children.map((c) => c.textContent).join(''); }
@@ -44,13 +44,13 @@ function page(opts) {
   const win = {
     ONIKO_CFG: { root: 'https://odaintelligence.com/wp-json/oniko-fit/v1/', nonce: 'n', today: opts.today || '2026-11-25', name: 'Member', sw: '', scope: '/oniko/', logout: '#', program: PROGRAM, version: VERSION },
     scrollY: 0, scrollTo() {}, console: { error() {}, log() {} },
-    document: { getElementById: (id) => id === 'oniko-app' ? app : null, createElement: (t) => new Node(t), createTextNode: text },
+    document: { getElementById: (id) => id === 'oniko-app' ? app : app.find((n) => n.attrs && n.attrs.id === id), createElement: (t) => new Node(t), createTextNode: text },
     location: { search: opts.search || '', protocol: 'https:', reload() { calls.reload++; } },
     navigator: { serviceWorker: { register: () => Promise.resolve(), getRegistrations: () => Promise.resolve(regs) } },
     caches: { keys: () => Promise.resolve(['oniko-fit-shell-1.0.3', 'other']), delete: (k) => { calls.cacheDelete.push(k); return Promise.resolve(true); } },
     localStorage: { _m: {}, getItem(k) { return k in this._m ? this._m[k] : null; }, setItem(k, v) { this._m[k] = String(v); } },
     sessionStorage: { getItem: (k) => (k in ss ? ss[k] : null), setItem: (k, v) => { ss[k] = String(v); }, removeItem: (k) => { delete ss[k]; } },
-    fetch: (url) => { calls.fetch.push(url); return opts.fetch ? opts.fetch(url) : serve(url); },
+    fetch: (url, opt) => { calls.fetch.push(url); return opts.fetch ? opts.fetch(url, opt) : serve(url, opt); },
     setTimeout: (f, ms) => { if (ms < 1000) setTimeout(f, ms); return 0; },
     Promise, Date, Math, JSON, Intl, URL, Error, Object, Array, String, Number, isFinite, encodeURIComponent,
   };
@@ -117,6 +117,106 @@ const stuck = (app) => app.textContent.trim() === 'Loading…';
     ok(/Gym A/.test(p2.app.textContent) && /From Workout B/.test((p2.win.OnikoApp.state.view = 'log', p2.win.OnikoApp.render(), p2.app.textContent)), 'fixed: 11/23 is Gym A, SLDL card marked From Workout B');
   }
   HIST = HIST_REV2;
+
+  // 1c. Extra exercises (ab/glute/calf chips, typed names, timed planks) never change A/B rotation.
+  {
+    ok(!!PROGRAM.extras && PROGRAM.extras.length >= 10 && PROGRAM.exercises.plank && PROGRAM.exercises.plank.kind === 'time', 'program ships a timed plank and a chip catalog');
+    const withExtras = HIST_FIXED.concat([{
+      id: 9, date: '2026-11-20', program: 'extra', workout: 'X', done: true, effort: {}, flags: {}, notes: '', revision: 1,
+      sets: [{ id: 1, session_id: 9, date: '2026-11-20', program: 'extra', workout: 'X', ex: 'plank', set_no: 1, reps: 45, weight: 0, warm: false }]
+    }]);
+    HIST = withExtras;
+    const pg = page(); run(pg); await settle();
+    ok(pg.win.OnikoApp.state.workout === 'A', 'extras-only day in history does not change next workout (still A after 11/24 Gym B, got ' + pg.win.OnikoApp.state.workout + ')');
+    ok(/Add an exercise/.test(pg.app.textContent) && /Hanging leg lifts/.test(pg.app.textContent) && /Planks/.test(pg.app.textContent) && /Hip thrusts/.test(pg.app.textContent), 'log view shows extras chips including her requested moves');
+ok(/Hold \(seconds\)/.test(pg.app.textContent) && /Reps \+ weight/.test(pg.app.textContent) && !!pg.app.find((n) => n.tagName === 'input' && n.attrs && n.attrs['aria-label'] === 'New exercise name'), 'typed exercise field and reps vs time choice are present');
+
+    // Open plank chip and log a timed set through POST /extra.
+    const days = {};
+    withExtras.forEach((sess) => { days[sess.date] = sess; });
+    const customs = [];
+    const posted = [];
+    const pg2 = page({
+      fetch: (url, opt) => {
+        const u = String(url);
+        const method = (opt && opt.method) || 'GET';
+        if (method === 'GET') {
+          const date = new URL(u, 'https://odaintelligence.com/').searchParams.get('date') || '2026-11-25';
+          const body = { date, today: '2026-11-25', session: days[date] || null, history: withExtras.filter((s) => s.date < date), prefs: { program: 'gym', custom_ex: customs.slice() } };
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(JSON.stringify(body))) });
+        }
+        const body = JSON.parse((opt && opt.body) || '{}');
+        posted.push({ url: u, body });
+        if (u.indexOf('extra') !== -1) {
+          if (body.name && body.ex && String(body.ex).indexOf('c_') === 0 && !customs.some((c) => c.id === body.ex)) {
+            customs.push({ id: body.ex, name: body.name, kind: body.kind || 'load' });
+          }
+          const date = body.date;
+          if (!days[date]) days[date] = { id: 90, date, program: 'extra', workout: 'X', done: true, effort: {}, flags: {}, notes: '', revision: 1, sets: [] };
+          const sess = days[date];
+          const no = sess.sets.filter((x) => x.ex === body.ex).length + 1;
+          sess.sets = sess.sets.concat([{ ex: body.ex, set_no: no, reps: body.secs || body.reps, weight: body.weight || 0, warm: !!body.warm, secs: body.secs, program: sess.program, workout: sess.workout, date }]);
+          sess.revision = (sess.revision || 0) + 1;
+          sess.done = sess.program === 'extra' || sess.done;
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, ex: body.ex, set_no: no, sets: sess.sets, session: { program: sess.program, workout: sess.workout, done: sess.done, revision: sess.revision }, custom_ex: customs.slice(), queued: true, revision: sess.revision }) });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
+      }
+    });
+    function clickLogInExtra(exId) {
+      const card = pg2.app.find((n) => n.tagName === 'article' && /\bextra\b/.test(n.className) && (n.id === 'ex-' + exId || (n.attrs && n.attrs.id === 'ex-' + exId)));
+      const btns = [];
+      const walk = (n) => { (n.children || []).forEach((c) => { if (c.tagName === 'button' && c.textContent === 'Log set') btns.push(c); walk(c); }); };
+      if (card) walk(card);
+      if (!btns.length) throw new Error('no Log set in extra card ' + exId + ', text=' + pg2.app.textContent.slice(-400));
+      (btns[0].listeners.click || []).forEach((f) => f());
+    }
+    run(pg2); await settle();
+    const plankBtn = pg2.app.find((n) => n.tagName === 'button' && n.textContent === 'Planks');
+    ok(!!plankBtn, 'Planks chip is clickable');
+    (plankBtn.listeners.click || []).forEach((f) => f());
+    ok(/Seconds/.test(pg2.app.textContent) && /Hold/.test(pg2.app.textContent), 'plank card asks for seconds, not reps');
+    const secs = pg2.win.document.getElementById('s-plank') || pg2.app.find((n) => n.tagName === 'input' && n.attrs && n.attrs['aria-label'] === 'Seconds');
+    const w = pg2.app.find((n) => n.tagName === 'input' && n.attrs && (n.attrs['aria-label'] || '').indexOf('Weight') === 0);
+    ok(!!secs && !!w, 'plank card has seconds and optional weight fields');
+    secs.value = '40'; if (w) w.value = '';
+    pg2.win.OnikoApp.state.busy = false;
+    clickLogInExtra('plank');
+    await settle();
+    ok(posted.some((x) => String(x.url).indexOf('extra') !== -1 && x.body.ex === 'plank' && x.body.secs === 40 && x.body.kind === 'time'), 'POST extra sends plank as a timed set of 40 sec');
+    ok(/40 sec/.test(pg2.app.textContent) && /Extra logged and saved/.test(pg2.app.textContent), 'logged plank shows 40 sec and a saved message');
+    ok(pg2.win.OnikoApp.state.workout === 'A', 'logging an extra today does not change the suggested Gym letter');
+
+    // Typed custom: "Hanging Knee Raises", reps + weight.
+    pg2.win.OnikoApp.state.newKind = 'load';
+    pg2.win.OnikoApp.render();
+    const nameIn = pg2.win.document.getElementById('oniko-new-ex') || pg2.app.find((n) => n.tagName === 'input' && (n.id === 'oniko-new-ex' || (n.attrs && n.attrs['aria-label'] === 'New exercise name')));
+    ok(!!nameIn, 'new-exercise field is in the document');
+    nameIn.value = 'Hanging Knee Raises';
+    const addBtn = pg2.app.find((n) => n.tagName === 'button' && n.textContent === 'Add');
+    (addBtn.listeners.click || []).forEach((f) => f());
+    ok(/Hanging Knee Raises/.test(pg2.app.textContent) && /Free sets/.test(pg2.app.textContent), 'typed exercise opens a reps + weight card');
+    const rIn = pg2.win.document.getElementById('r-c_hanging_knee_raises');
+    const w2 = pg2.win.document.getElementById('w-c_hanging_knee_raises');
+    ok(!!rIn && !!w2, 'typed card has reps and weight fields');
+    rIn.value = '12'; w2.value = '0';
+    pg2.win.OnikoApp.state.busy = false;
+    clickLogInExtra('c_hanging_knee_raises');
+    await settle();
+    const typed = posted.filter((x) => x.url.indexOf('extra') !== -1 && x.body.name === 'Hanging Knee Raises').pop();
+    ok(typed && typed.body.ex.indexOf('c_') === 0 && typed.body.reps === 12 && typed.body.kind === 'load', 'typed exercise POSTs a c_ id with reps, not secs');
+    ok(customs.some((c) => c.id === typed.body.ex && c.name === 'Hanging Knee Raises'), 'typed exercise is remembered on the server list');
+    ok(/Hanging Knee Raises/.test(pg2.app.textContent), 'typed name becomes a chip');
+
+    // History: opening the extras-only day shows the plank, not a Gym workout summary.
+    const pg3 = page({ search: '?d=2026-11-20', fetch: pg2.win.fetch });
+    // Reuse HIST
+    run(pg3); await settle();
+    ok(pg3.win.OnikoApp.state.view === 'log', 'extras-only day does not open as a finished Gym workout');
+    ok(/Planks/.test(pg3.app.textContent) && /45 sec/.test(pg3.app.textContent), 'extras-only day shows the logged plank');
+    ok(pg3.app.textContent.indexOf('Workout logged!') === -1, 'extras-only day is not titled "Workout logged!"');
+    HIST = HIST_REV2;
+  }
 
   // 2. The 1.0.3 bug: stale cached engine (1.0.0 had no azToday and no VERSION) under new app.js.
   const stale = (E) => { delete E.azToday; delete E.VERSION; };

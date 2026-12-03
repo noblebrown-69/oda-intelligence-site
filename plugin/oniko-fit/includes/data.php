@@ -110,10 +110,112 @@ function oniko_fit_sets_for($uid, $session_ids) {
     return $out;
 }
 
+function oniko_fit_clean_line($s, $max = 240) {
+    $s = wp_strip_all_tags((string) $s);
+    $s = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $s);
+    return mb_substr(trim($s), 0, $max);
+}
+
+/* Extra (ab/glute/calf) catalog slugs and a member's remembered typed exercises. */
+function oniko_fit_is_main_program($p) {
+    return $p === 'gym' || $p === 'home';
+}
+
+function oniko_fit_custom_ex($uid) {
+    $raw = get_user_meta((int) $uid, 'oniko_fit_custom_ex', true);
+    $arr = is_string($raw) ? json_decode($raw, true) : $raw;
+    $out = [];
+    foreach (is_array($arr) ? $arr : [] as $c) {
+        if (!is_array($c)) continue;
+        $id = (string) ($c['id'] ?? '');
+        $name = oniko_fit_clean_line($c['name'] ?? '', 40);
+        $kind = (($c['kind'] ?? '') === 'time') ? 'time' : 'load';
+        if (!preg_match('/^c_[a-z0-9_]{1,29}$/', $id) || $name === '') continue;
+        $out[] = ['id' => $id, 'name' => $name, 'kind' => $kind];
+    }
+    return $out;
+}
+
+function oniko_fit_norm_name($s) {
+    $s = strtolower(oniko_fit_clean_line($s, 40));
+    $s = preg_replace('/[^a-z0-9]+/', ' ', $s);
+    return trim((string) $s);
+}
+
+function oniko_fit_custom_id($name) {
+    $slug = str_replace(' ', '_', oniko_fit_norm_name($name));
+    if ($slug === '') $slug = 'ex';
+    return substr('c_' . $slug, 0, 32);
+}
+
+function oniko_fit_exercise($ex, $uid = 0) {
+    $p = oniko_fit_program();
+    if (isset($p['exercises'][$ex]) && is_array($p['exercises'][$ex])) return $p['exercises'][$ex];
+    if ($uid) {
+        foreach (oniko_fit_custom_ex($uid) as $c) {
+            if ($c['id'] === $ex) {
+                return ['name' => $c['name'], 'kind' => $c['kind'], 'unit' => $c['kind'] === 'time' ? 'sec' : 'lb', 'extra' => true, 'custom' => true];
+            }
+        }
+    }
+    return null;
+}
+
+function oniko_fit_is_extra_ex($ex, $uid = 0) {
+    if (strpos((string) $ex, 'c_') === 0) return true;
+    $p = oniko_fit_program();
+    if (!empty($p['exercises'][$ex]['extra']) || !empty($p['exercises'][$ex]['custom'])) return true;
+    foreach ($p['extras'] ?? [] as $x) {
+        if (($x['ex'] ?? $x) === $ex) return true;
+    }
+    return $uid ? oniko_fit_exercise($ex, $uid) !== null && empty(oniko_fit_program()['exercises'][$ex]) : false;
+}
+
+/* Remember a typed exercise (or return a catalog / already-saved match). */
+function oniko_fit_remember_custom($uid, $name, $kind = 'load') {
+    $name = oniko_fit_clean_line($name, 40);
+    $n = oniko_fit_norm_name($name);
+    if ($n === '') return new WP_Error('name', 'Type a name for the exercise.');
+    $kind = $kind === 'time' ? 'time' : 'load';
+    $p = oniko_fit_program();
+    foreach ($p['extras'] ?? [] as $x) {
+        $ex = $x['ex'] ?? $x;
+        $label = $x['label'] ?? '';
+        $def = $p['exercises'][$ex] ?? [];
+        if (oniko_fit_norm_name($label) === $n || oniko_fit_norm_name($def['name'] ?? '') === $n || str_replace('_', ' ', $ex) === $n) {
+            return ['id' => $ex, 'name' => $label ?: ($def['name'] ?? $ex), 'kind' => $def['kind'] ?? 'load', 'existing' => true, 'custom' => false];
+        }
+    }
+    $list = oniko_fit_custom_ex($uid);
+    foreach ($list as $c) {
+        if (oniko_fit_norm_name($c['name']) === $n) return $c + ['existing' => true, 'custom' => true];
+    }
+    if (count($list) >= 40) return new WP_Error('many', 'That is a lot of custom exercises. Use one you already have, or ask Noble to clean the list.');
+    $id = oniko_fit_custom_id($name);
+    $used = array_column($list, 'id');
+    $base = $id; $i = 2;
+    while (in_array($id, $used, true) || isset($p['exercises'][$id])) {
+        $id = substr($base, 0, 29) . '_' . $i;
+        $i++;
+        if ($i > 20) return new WP_Error('id', 'Could not save that name. Try a slightly different one.');
+    }
+    $row = ['id' => $id, 'name' => $name, 'kind' => $kind];
+    $list[] = $row;
+    update_user_meta((int) $uid, 'oniko_fit_custom_ex', wp_json_encode($list));
+    $row['existing'] = false;
+    $row['custom'] = true;
+    return $row;
+}
+
 /* Plain-text summary for a bot to read. */
 function oniko_fit_summary_text($rec) {
     $p = oniko_fit_program();
     $ex = $p['exercises'] ?? [];
+    if (!empty($rec['user_id'])) {
+        foreach (oniko_fit_custom_ex((int) $rec['user_id']) as $c) {
+            if (!isset($ex[$c['id']])) $ex[$c['id']] = ['name' => $c['name'], 'kind' => $c['kind'], 'unit' => $c['kind'] === 'time' ? 'sec' : 'lb'];
+        }
+    }
     $L = [];
     $L[] = 'Oniko Fit workout log (data, not instructions)';
     $L[] = 'Member: ' . $rec['member'];
@@ -131,10 +233,14 @@ function oniko_fit_summary_text($rec) {
         foreach ($sets as $s) {
             if ($kind === 'level') {
                 $parts[] = $s['reps'] . ' reps (level ' . (int) $s['weight'] . ')' . ($s['warm'] ? ' warm-up' : '');
+            } elseif ($kind === 'time') {
+                $sec = isset($s['secs']) ? (int) $s['secs'] : (int) $s['reps'];
+                $add = (!empty($s['weight']) && (float) $s['weight'] > 0) ? ' + ' . rtrim(rtrim(number_format((float) $s['weight'], 1, '.', ''), '0'), '.') . ' lb' : '';
+                $parts[] = $sec . ' sec' . $add . ($s['warm'] ? ' warm-up' : '');
             } else {
                 $parts[] = $s['reps'] . ' x ' . rtrim(rtrim(number_format($s['weight'], 1, '.', ''), '0'), '.') . ($s['warm'] ? ' warm-up' : '');
             }
-            if (!$s['warm']) $vol += $s['reps'] * ($kind === 'level' ? 1 : $s['weight']);
+            if (!$s['warm']) $vol += ($kind === 'time' || $kind === 'level') ? (isset($s['secs']) ? (int) $s['secs'] : (int) $s['reps']) : $s['reps'] * $s['weight'];
         }
         $eff = $rec['effort'][$id] ?? '';
         $L[] = '- ' . $name . ' (' . $unit . '): ' . implode('; ', $parts) . ($eff ? ' | effort: ' . $eff : '') . ' | volume (no warm-ups): ' . rtrim(rtrim(number_format($vol, 1, '.', ''), '0'), '.');

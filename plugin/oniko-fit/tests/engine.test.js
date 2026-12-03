@@ -177,5 +177,50 @@ eq(E.azToday(new Date('2026-11-24T21:40:15Z')), '2026-11-24', '2:40 PM AZ aftern
 eq(E.azToday(new Date('2026-07-01T03:30:00Z')), '2026-06-30', 'no DST: 8:30 PM AZ in summer stays same day');
 eq(E.azToday(Date.parse('2027-01-01T06:30:00Z')), '2026-12-31', 'year boundary, numeric input');
 
+
+// --- extras: rotation, phase, chips, timed sets, outbox shape
+var Pfull = P;
+ok(Array.isArray(Pfull.extras) && Pfull.extras.length >= 10, 'program.json has an extras catalog');
+ok(Pfull.extras.every(function (x) { return Pfull.exercises[x.ex || x]; }), 'every extras chip has an exercise definition');
+eq(E.isMainProgram('gym') && E.isMainProgram('home') && !E.isMainProgram('extra') && !E.isMainProgram(''), true, 'isMainProgram only gym/home');
+ok(E.isExtraEx(Pfull, 'plank') && E.isExtraEx(Pfull, 'calf_raise') && E.isExtraEx(Pfull, 'c_my_move'), 'catalog and typed ids count as extras');
+ok(E.isExtraEx(Pfull, 'glute_bridge'), 'glute_bridge is on the extras chip list (also a home move)');
+ok(!E.isExtraEx(Pfull, 'iso_bench') && !E.isExtraEx(Pfull, 'v_squat'), 'main lifts are not extras');
+var histAB = [
+  { date: '2026-11-17', program: 'gym', workout: 'A', done: true, sets: S('iso_bench', [[5, 40]]) },
+  { date: '2026-11-20', program: 'extra', workout: 'X', done: true, sets: [{ ex: 'plank', set_no: 1, reps: 45, weight: 0, warm: false, secs: 45 }] },
+  { date: '2026-11-24', program: 'gym', workout: 'B', done: true, sets: S('iso_shoulder', [[5, 42.5]]) }
+];
+eq(E.suggestWorkout(histAB, 'gym'), 'A', 'extras-only day does not change A/B rotation (last main was B)');
+eq(E.suggestWorkout(histAB.slice(0, 2), 'gym'), 'B', 'after Gym A, an extras-only day, next is still B');
+var ph = E.phase(histAB, '2026-12-01');
+eq(ph.comeback, 1, 'phase gap uses last MAIN day (11/24), not an extras-only day');
+var ph2 = E.phase([
+  { date: '2026-11-10', program: 'gym', workout: 'A', done: true, sets: [] },
+  { date: '2026-11-24', program: 'extra', workout: 'X', done: true, sets: [{ ex: 'plank', reps: 30, weight: 0, warm: false }] }
+], '2026-11-25');
+ok(ph2.comeback === 0.9 || ph2.comeback === 0.8, 'extras-only yesterday does not hide a real break (comeback=' + ph2.comeback + ')');
+var plank = E.resolveExtra(Pfull, 'Planks', []);
+eq(plank.ex, 'plank', 'typing "Planks" matches the catalog');
+eq(plank.kind, 'time', 'plank is a timed move');
+eq(plank.existing, true, 'catalog match is not a new custom');
+var typed = E.resolveExtra(Pfull, '  Hanging  Knee  Raises ', []);
+ok(typed.custom && !typed.existing && typed.ex.indexOf('c_') === 0, 'unknown name becomes a custom id ' + typed.ex);
+eq(typed.name, 'Hanging Knee Raises', 'typed name is trimmed');
+eq(E.resolveExtra(Pfull, 'hanging knee raises', [{ id: typed.ex, name: 'Hanging Knee Raises', kind: 'load' }]).ex, typed.ex, 'same typed name reuses the remembered chip');
+eq(E.customId('Hanging Knee Raises'), 'c_hanging_knee_raises', 'custom id slug');
+var tsets = [{ ex: 'plank', set_no: 1, reps: 45, secs: 45, weight: 0, warm: false }, { ex: 'plank', set_no: 2, reps: 30, secs: 30, weight: 0, warm: false }];
+eq(E.volume(tsets, 'time'), 75, 'timed volume is total seconds');
+eq(E.setLine(Pfull.exercises.plank, tsets[0]), '45 sec', 'timed set line');
+eq(E.setLine(Pfull.exercises.calf_raise, { reps: 12, weight: 40, warm: false }), '12 @ 40 lb', 'loaded extra set line');
+var pay = E.setPayload({ ex: 'plank', set_no: 1, reps: 45, secs: 45, weight: 0, warm: false, program: 'extra', workout: 'X' }, Pfull.exercises.plank);
+eq(pay.secs, 45, 'outbox timed set includes secs');
+eq(pay.kind, 'time', 'outbox timed set includes kind');
+eq(pay.reps, 45, 'outbox timed set still has reps (= seconds) for older pullers');
+eq(pay.logged_under, 'extra X', 'outbox logged_under from program + workout');
+var cmpT = E.compare(tsets, [{ reps: 20, secs: 20, weight: 0, warm: false }], 'time');
+ok(cmpT && cmpT.dir > 0 && /Longer hold/.test(cmpT.text), 'timed compare talks about longer holds');
+eq(E.lastTimeLine([{ date: '2026-11-24', sets: tsets, effort: 'Good' }], Pfull.exercises.plank).indexOf('45 sec') !== -1, true, 'last time line for a plank uses seconds');
+
 console.log('engine tests: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

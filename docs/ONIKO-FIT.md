@@ -13,6 +13,8 @@ All program text, cues, start-weight guesses and media slots are in `plugin/onik
 
 **Images (1.0.2).** The 7 home exercises have an Oniko character card (`media_url`, shown at the top of "How to do it") and a plain form diagram (`diagram_url`, shown under "What you should feel"). Files live in `plugin/oniko-fit/assets/img/cards/` and `assets/img/diagrams/`, named by exercise: `goblet-squat`, `push-up`, `db-row`, `db-overhead-press`, `db-rdl`, `band-pull-apart`, `glute-bridge` (all `.jpg`). Paths starting with `assets/img/` are turned into the plugin URL by `includes/data.php` (with `?v=<version>`); a full URL also works. `media_ratio` / `diagram_ratio` (width/height) reserve space so nothing jumps. Gym exercises have no images and still show "Diagram coming soon". A missing or broken image hides itself.
 
+**Extra exercises (1.0.6).** She can log ab, glute, calf, or any other move any day, from an open workout or on its own, without changing the Gym/Home A/B rotation or next-session weights. The “Add an exercise” card has a short chip list (hanging leg lifts, calf raises, planks, side planks, hip thrusts, cable crunches, ab wheel, leg raises, glute bridges, cable kickbacks, back extensions) plus a free-text field. Typed names are remembered as new chips (user meta `oniko_fit_custom_ex`, also backed up in localStorage). Most extras take sets × reps × weight; planks and other timed moves take a hold in seconds (typed exercises let her pick reps vs time). Extras are ordinary sets on that day’s session. An extras-only day is stored as `program=extra`, `workout=X` so `suggestWorkout` / `phase()` ignore it. Timed sets store seconds in `reps` (and send `secs` + `kind` on the outbox payload). No schema migration. The Aegis puller already stores the full outbox JSON in `raw` and integer `reps`, so it does not need a change.
+
 **Replace an image:** resize to max 900 px on the long edge, JPEG q80 (cards) or q85 (diagrams), keep it under 150 KB, overwrite the file with the same name, update the ratio if the shape changed, run `node tests/images.test.js`, bump `ONIKO_FIT_VERSION` (so the `?v=` and service-worker cache change), and upload. `video_url` is still an optional link.
 
 ## Progression (assets/engine.js, tested in tests/engine.test.js)
@@ -54,6 +56,8 @@ Manifest at `/?oniko_fit=manifest` (scope and start URL = the app page path). Se
 
 Days that mix workouts (1.0.5): the day's cards and the "Workout logged!" summary list the workout's own exercises plus any other exercise of the same program that has sets on that day (marked "From Workout B"), so nothing logged is hidden. Before, the summary showed only the letter's template, so on 11/23 and 11/24 the swapped press (and after the letter fix, the SLDL or row) vanished from the done view, and the edit view listed it under "Also logged today". "Also logged today" now only appears for an exercise from the other program (gym vs home).
 
+Extra logs (1.0.6) show up on the same day’s cards and on the finished-workout summary, marked as extras. An extras-only day does not open as “Workout logged!”; it stays a log view of those extra cards. Completing a gym or home session still queues the outbox as before (extras already on that session ride along). Logging an extra on a day that is already complete, or on an extras-only day, queues the outbox immediately (no notify email).
+
 Boot safety (1.0.4): the page carries `ONIKO_CFG.version` and an inline `onikoRecover()` (includes/front.php). app.js refuses an engine.js whose `OnikoEngine.VERSION` differs, and an inline guard after app.js catches a script that never started. First failure in a tab: unregister the Oniko Fit service worker, delete `oniko-fit-*` caches, reload once. Second failure: a message with the reason and a Reload button. Never a stuck Loading screen. Keep `VERSION` in assets/engine.js equal to `ONIKO_FIT_VERSION` (tests/boot.test.js checks). Icons are drawn in code (`assets/icons/icon-maskable.svg`, rasterised by `tools/oniko-icons.sh`).
 
 **iPhone:** open the page in Safari, sign in, tap Share → Add to Home Screen → Add. It opens full screen with the Oniko icon. If she is signed out it shows the sign-in wall; sign in once inside the app.
@@ -65,9 +69,10 @@ A workout day is an Arizona day (America/Phoenix, UTC-7, no DST), on the server 
 ## Tests
 
 ```
-node plugin/oniko-fit/tests/engine.test.js        # progression + content data + Arizona day
+node plugin/oniko-fit/tests/engine.test.js        # progression + content data + Arizona day + extras (picker, timed vs reps, outbox shape, rotation)
 php plugin/oniko-fit/tests/today.test.php         # server Arizona day + date guard (no WordPress needed)
-node plugin/oniko-fit/tests/boot.test.js          # app boot never hangs: live-shaped history, stale engine, missing scripts, REST errors, SW cache rules
+php plugin/oniko-fit/tests/extras.test.php        # server extras helpers + timed/custom summary text (no WordPress needed)
+node plugin/oniko-fit/tests/boot.test.js          # app boot never hangs: live-shaped history, stale engine, extras UI + POST /extra, SW cache rules
 node plugin/oniko-fit/tests/images.test.js        # exercise images exist and are small
 python3 plugin/oniko-fit/tests/rest_e2e.py        # needs a throwaway local WordPress; see the header
 ```

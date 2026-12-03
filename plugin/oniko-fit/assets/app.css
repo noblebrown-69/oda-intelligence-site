@@ -99,3 +99,14 @@ body.oniko-fit-page{background:#0b0709}
 .oniko-wall{text-align:center;padding-top:40px;min-height:70vh}
 .oniko-wall .btn{min-width:220px}
 .oniko-boot{text-align:center;color:var(--muted);padding:40px 0}
+
+.oniko .chips{display:flex;flex-wrap:wrap;gap:8px;margin:.5rem 0}
+.oniko .chip{min-height:44px;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--ink);
+  font-family:var(--head);font-size:.85rem;letter-spacing:.08em;text-transform:uppercase;font-weight:800;cursor:pointer;touch-action:manipulation}
+.oniko .chip.on{background:var(--red);border-color:#ff3b4a;color:#fff;box-shadow:0 0 10px rgba(225,29,46,.45)}
+.oniko .addrow{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;margin-top:.4rem}
+.oniko .addrow input[type=text]{min-height:52px;font-size:16px;padding:0 12px;background:#070406;color:var(--ink);border:1px solid var(--line);border-radius:10px;width:100%;font-family:var(--body)}
+.oniko .kind{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:.4rem 0}
+.oniko .kind button{min-height:48px}
+.oniko .ex.extra{border-style:dashed}
+.oniko .sum-ex.extra h3::after{content:" extra";font-size:.7rem;letter-spacing:.12em;color:var(--muted);font-weight:600}
