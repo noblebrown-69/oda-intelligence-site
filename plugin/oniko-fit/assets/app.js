@@ -24,7 +24,7 @@
   try { TODAY = E.azToday(); } catch (e) { TODAY = null; }
   if (!TODAY || !/^\d{4}-\d{2}-\d{2}$/.test(TODAY) || Math.abs(E.daysBetween(CFG.today, TODAY)) > 1) TODAY = CFG.today;
   var qd = (location.search.match(/[?&]d=(\d{4}-\d{2}-\d{2})/) || [])[1];
-  var st = { date: (qd && qd <= TODAY) ? qd : TODAY, day: null, program: '', workout: '', busy: false, view: 'log', result: null, msg: '' };
+  var st = { date: (qd && qd <= TODAY) ? qd : TODAY, day: null, program: '', workout: '', busy: false, view: 'log', result: null, msg: '', custom: [], pick: '', newKind: 'load' };
 
   function h(tag, attrs, kids) {
     var el = document.createElement(tag);
@@ -73,13 +73,15 @@
       if (!d || typeof d !== 'object') throw new Error('The server sent an empty reply. Try again.');
       if (!Array.isArray(d.history)) d.history = [];
       var s = d.session;
-      var prog = (s && s.program) || (d.prefs && d.prefs.program) || st.program || 'gym';
+      st.custom = (d.prefs && d.prefs.custom_ex) || st.custom || [];
+      adoptCustom(st.custom);
+      var prog = (s && E.isMainProgram(s.program) && s.program) || (d.prefs && d.prefs.program) || st.program || 'gym';
       if (!P.programs[prog]) prog = P.programs.gym ? 'gym' : Object.keys(P.programs)[0];
       st.program = prog;
-      var w = (s && s.workout) || E.suggestWorkout(d.history, prog);
+      var w = (s && E.isMainProgram(s.program) && s.workout) || E.suggestWorkout(d.history, prog);
       if (!P.programs[prog].workouts[w]) w = Object.keys(P.programs[prog].workouts)[0];
       st.workout = w;
-      st.view = (s && s.done) ? 'done' : 'log';
+      st.view = (s && s.done && E.isMainProgram(s.program)) ? 'done' : 'log';
       st.result = null;
       render();
     }).catch(fail);
@@ -103,6 +105,13 @@
 
   function todaySets() { return (st.day && st.day.session && st.day.session.sets) || []; }
   function effortMap() { return (st.day && st.day.session && st.day.session.effort) || {}; }
+  function adoptCustom(list) {
+    (list || []).forEach(function (c) {
+      if (!c || !c.id || EX[c.id]) return;
+      EX[c.id] = { name: c.name, kind: c.kind || 'load', unit: (c.kind === 'time') ? 'sec' : 'lb', extra: true, custom: true, step: 5 };
+    });
+  }
+  function defOf(ex) { return EX[ex] || { name: ex, kind: 'load', unit: 'lb', extra: true }; }
   function plan(item) {
     var pr = P.programs[st.program];
     var p = { sets: item.sets, min: item.min, max: item.max, scheme: pr.scheme };
@@ -178,8 +187,10 @@
 
   function unitLabel(def) { return def.kind === 'level' ? 'Surface' : 'Weight (' + def.unit + ')'; }
   function setText(def, s) {
+    def = def || { kind: 'load', unit: 'lb' };
     if (def.kind === 'level') return s.reps + ' reps · ' + (P.pushup_levels[(s.weight | 0) - 1] || 'level ' + s.weight);
-    return s.reps + ' reps @ ' + E.fmt(s.weight) + ' ' + def.unit;
+    if (def.kind === 'time') return E.setLine(def, s);
+    return s.reps + ' reps @ ' + E.fmt(s.weight) + ' ' + (def.unit || 'lb');
   }
 
   function pic(url, ratio, cls, alt) {
@@ -317,7 +328,7 @@
     var ph = phaseNow();
     if (ph.comebackText) out.push(h('div', { class: 'banner', text: ph.comebackText }));
     else if (ph.deload) out.push(h('div', { class: 'banner', text: 'Easy week. ' + ph.reason + ' Use about 10 to 15% less weight (or just 2 sets) this week, then back to normal.' }));
-    var firstTime = !st.day.history.some(function (x) { return x.done; });
+    var firstTime = !st.day.history.some(function (x) { return x.done && E.isMainProgram(x.program); });
     var sg = P.start_guide;
     out.push(h('details', { class: 'card info', open: firstTime ? true : null }, [h('summary', { text: sg.title }), h('p', { text: sg.text }), h('ul', {}, sg.notes.map(function (n) { return h('li', { text: n }); }))]));
     out.push(h('details', { class: 'card info' }, [h('summary', { text: P.warmup.title }), h('ol', {}, P.warmup.steps.map(function (n) { return h('li', { text: n }); }))]));
@@ -342,15 +353,154 @@
     return items;
   }
 
-  function otherSets() {
+  function extraIds() {
     var items = dayItems().map(function (i) { return i.ex; });
-    var other = todaySets().filter(function (s) { return items.indexOf(s.ex) === -1 || s.program !== st.program; }).filter(function (s) { return items.indexOf(s.ex) === -1; });
-    if (!other.length) return null;
-    return h('section', { class: 'card other' }, [
-      h('h3', { text: 'Also logged today' }),
-      h('p', { class: 'muted small', text: 'You switched workouts. These sets are kept and will be in your log.' }),
-      h('ul', {}, other.map(function (s) { return h('li', { text: (EX[s.ex] ? EX[s.ex].name : s.ex) + ': ' + setText(EX[s.ex] || { kind: 'load', unit: 'lb' }, s) + (s.warm ? ' (warm-up)' : '') + ' · ' + s.program + ' ' + s.workout }); }))
+    var ids = [];
+    todaySets().forEach(function (s) { if (items.indexOf(s.ex) === -1 && ids.indexOf(s.ex) === -1) ids.push(s.ex); });
+    if (st.pick && ids.indexOf(st.pick) === -1 && items.indexOf(st.pick) === -1) ids.push(st.pick);
+    return ids;
+  }
+
+  function chipList() {
+    var seen = {}, out = [];
+    function add(ex, label) {
+      if (!ex || seen[ex]) return;
+      seen[ex] = true;
+      var def = defOf(ex);
+      out.push({ ex: ex, label: label || def.name || ex, kind: def.kind || 'load' });
+    }
+    (P.extras || []).forEach(function (x) { add(x.ex || x, x.label); });
+    (st.custom || []).forEach(function (c) { add(c.id, c.name); });
+    return out;
+  }
+
+  function openExtra(ex) {
+    var items = dayItems().map(function (i) { return i.ex; });
+    st.pick = ex; st.msg = '';
+    if (items.indexOf(ex) !== -1) st.msg = 'That one is already in today\'s workout. Log it on the card above.';
+    render();
+    var el = document.getElementById('ex-' + ex);
+    if (el && el.scrollIntoView) try { el.scrollIntoView({ block: 'center' }); } catch (e) { /* jsdom */ }
+  }
+
+  function typeExtra() {
+    var el = document.getElementById('oniko-new-ex');
+    var name = ((el && el.value) || '').replace(/\s+/g, ' ').trim();
+    if (!name) { if (el) el.focus(); st.msg = 'Type the name of the exercise.'; render(); return; }
+    var r = E.resolveExtra(P, name, st.custom);
+    if (!r) return;
+    if (r.custom && !r.existing) {
+      r.kind = st.newKind === 'time' ? 'time' : 'load';
+      st.custom = st.custom.concat([{ id: r.ex, name: r.name, kind: r.kind }]);
+      adoptCustom(st.custom);
+      try { localStorage.setItem('oniko_custom_ex', JSON.stringify(st.custom)); } catch (e) { /* private mode */ }
+    }
+    st.newKind = 'load';
+    openExtra(r.ex);
+  }
+
+  function logExtra(ex, repsEl, wEl, secsEl, warm) {
+    var def = defOf(ex);
+    var body = { date: st.date, ex: ex, name: def.name, kind: def.kind, weight: 0, warm: !!warm };
+    if (def.kind === 'time') {
+      var secs = parseInt(secsEl.value, 10);
+      if (!(secs >= 1 && secs <= 3600)) { secsEl.focus(); st.msg = 'Type how many seconds you held it.'; render(); return; }
+      body.secs = secs; body.reps = secs;
+    } else {
+      var reps = parseInt(repsEl.value, 10);
+      if (!(reps >= 0 && reps <= 100)) { repsEl.focus(); st.msg = 'Type how many reps you did.'; render(); return; }
+      body.reps = reps;
+    }
+    if (wEl && wEl.value !== '') {
+      var w = parseFloat(wEl.value);
+      if (isNaN(w) || w < 0) { wEl.focus(); st.msg = 'Weight must be 0 or more.'; render(); return; }
+      body.weight = w;
+    }
+    post('extra', body).then(function (r) {
+      if (r.custom_ex) { st.custom = r.custom_ex; adoptCustom(st.custom); }
+      if (r.session) {
+        if (!st.day.session) st.day.session = r.session;
+        else { st.day.session.program = r.session.program; st.day.session.workout = r.session.workout; st.day.session.done = r.session.done; st.day.session.revision = r.session.revision; }
+      }
+      if (!st.day.session) st.day.session = { program: 'extra', workout: 'X', effort: {}, flags: {}, sets: [] };
+      st.day.session.sets = r.sets;
+      st.pick = ex;
+      st.msg = r.queued ? 'Extra logged and saved. Your coach bots will pick it up shortly.' : 'Extra logged. It will go out when you log this workout.';
+      render();
+    }).catch(function () {});
+  }
+
+  function extraCard(ex) {
+    var def = defOf(ex);
+    var mine = todaySets().filter(function (s) { return s.ex === ex; });
+    var prev = st.day ? E.exHistory(st.day.history, ex, st.date) : [];
+    var card = h('article', { class: 'card ex extra', id: 'ex-' + ex });
+    card.appendChild(h('div', { class: 'ex-head' }, [h('h2', { text: def.name }), h('span', { class: 'plan', text: def.kind === 'time' ? 'Hold' : 'Free sets' })]));
+    card.appendChild(h('p', { class: 'last', text: E.lastTimeLine(prev, def) }));
+    if (mine.length) {
+      card.appendChild(h('ul', { class: 'logged' }, mine.map(function (s) {
+        return h('li', { class: s.warm ? 'warm' : '' }, [h('span', { class: 'sn', text: String(s.set_no) }), setText(def, s), s.warm ? h('span', { class: 'wtag', text: 'warm-up' }) : null]);
+      })));
+    }
+    var repsIn = h('input', { type: 'number', inputmode: 'numeric', min: '0', max: '100', step: '1', placeholder: '8', 'aria-label': 'Reps', id: 'r-' + ex });
+    var secsIn = h('input', { type: 'number', inputmode: 'numeric', min: '1', max: '3600', step: '1', placeholder: '30', 'aria-label': 'Seconds', id: 's-' + ex });
+    var wIn = h('input', { type: 'number', inputmode: 'decimal', step: '0.5', min: '0', max: '2000', value: '', placeholder: '0', 'aria-label': def.kind === 'time' ? 'Weight (lb, optional)' : 'Weight (lb)', id: 'w-' + ex });
+    var fields = def.kind === 'time'
+      ? [h('label', {}, [h('span', { text: 'Seconds' }), secsIn]), h('label', {}, [h('span', { text: 'Weight (lb, optional)' }), wIn])]
+      : [h('label', {}, [h('span', { text: 'Reps' }), repsIn]), h('label', {}, [h('span', { text: 'Weight (lb)' }), wIn])];
+    card.appendChild(h('div', { class: 'entry' }, [
+      h('div', { class: 'setno', text: 'Set ' + (mine.length + 1) }),
+      fields[0], fields[1],
+      h('button', { class: 'btn primary log', type: 'button', disabled: st.busy, onclick: function () { logExtra(ex, repsIn, wIn, secsIn, false); }, text: 'Log set' }),
+      h('div', { class: 'row2' }, [
+        h('button', { class: 'btn ghost', type: 'button', disabled: st.busy, onclick: function () { logExtra(ex, repsIn, wIn, secsIn, true); }, text: 'Warm-up' }),
+        h('button', { class: 'btn ghost', type: 'button', disabled: st.busy || !mine.length, onclick: function () { undo({ ex: ex }); }, text: 'Undo last' })
+      ])
+    ]));
+    if (E.working(mine).length) {
+      var cur = effortMap()[ex] || '';
+      card.appendChild(h('div', { class: 'effort' }, [
+        h('p', { text: 'How hard did that feel?' }),
+        h('div', { class: 'taps' }, EFFORTS.map(function (e) {
+          return h('button', { type: 'button', class: 'tap' + (cur === e ? ' on' : ''), 'aria-pressed': cur === e ? 'true' : 'false', disabled: st.busy, onclick: function () { setEffort({ ex: ex }, cur === e ? '' : e); }, text: e });
+        }))
+      ]));
+    }
+    return card;
+  }
+
+  function addExercise() {
+    var chips = chipList();
+    var nameIn = h('input', { type: 'text', maxlength: '40', id: 'oniko-new-ex', placeholder: 'Or type a new exercise', 'aria-label': 'New exercise name', autocomplete: 'off' });
+    return h('section', { class: 'card extras', id: 'oniko-add-ex' }, [
+      h('h3', { text: 'Add an exercise' }),
+      h('p', { class: 'muted small', text: 'Abs, glutes, calves, or anything else, any day. These do not change your A/B rotation or your next weights.' }),
+      h('div', { class: 'chips' }, chips.map(function (c) {
+        return h('button', { type: 'button', class: 'chip' + (st.pick === c.ex ? ' on' : ''), onclick: function () { openExtra(c.ex); }, text: c.label });
+      })),
+      h('div', { class: 'kind', role: 'group', 'aria-label': 'New exercise type' }, [
+        h('button', { type: 'button', class: 'btn ghost' + (st.newKind === 'load' ? ' primary' : ''), onclick: function () { st.newKind = 'load'; render(); }, text: 'Reps + weight' }),
+        h('button', { type: 'button', class: 'btn ghost' + (st.newKind === 'time' ? ' primary' : ''), onclick: function () { st.newKind = 'time'; render(); }, text: 'Hold (seconds)' })
+      ]),
+      h('div', { class: 'addrow' }, [nameIn, h('button', { class: 'btn primary', type: 'button', onclick: typeExtra, text: 'Add' })])
     ]);
+  }
+
+  function extrasBlock() {
+    return extraIds().map(function (ex) { return extraCard(ex); });
+  }
+
+  function extrasSummary() {
+    var ids = extraIds().filter(function (ex) { return todaySets().some(function (s) { return s.ex === ex && !s.warm; }); });
+    if (!ids.length) return [];
+    return ids.map(function (ex) {
+      var def = defOf(ex), sets = todaySets().filter(function (s) { return s.ex === ex; });
+      var work = E.working(sets), top = E.topSet(sets);
+      var vol = E.volume(sets, def.kind);
+      var line = work.length + ' set' + (work.length === 1 ? '' : 's') + ' · ' + (top ? setText(def, top) : '') + (def.kind === 'time' ? ' · total ' + E.fmt(vol) + ' sec' : (def.kind === 'level' ? '' : ' · total ' + E.fmt(vol) + ' lb'));
+      if (effortMap()[ex]) line += ' · felt ' + effortMap()[ex];
+      return h('div', { class: 'sum-ex extra' }, [h('h3', { text: def.name }), h('p', { text: line })]);
+    });
   }
 
   function highlights() {
@@ -370,7 +520,8 @@
     var fl = (st.day.session && st.day.session.flags) || {};
     var le = h('input', { type: 'checkbox', id: 'fl-le', checked: fl.low_energy ? true : null });
     var jp = h('input', { type: 'checkbox', id: 'fl-jp', checked: fl.joint_pain ? true : null });
-    var n = E.working(todaySets()).length;
+    var n = E.working(todaySets().filter(function (s) { return dayItems().some(function (i) { return i.ex === s.ex; }); })).length;
+    var nAll = E.working(todaySets()).length;
     return h('section', { class: 'card finish' }, [
       h('h3', { text: 'All done?' }),
       notes,
@@ -381,7 +532,7 @@
           st.result = r; return load(st.date);
         }).then(function () { st.view = 'done'; render(); window.scrollTo(0, 0); }).catch(function () {});
       }, text: 'Log workout' }),
-      h('p', { class: 'muted small', text: n ? n + ' working sets so far.' : 'Log a set first.' })
+      h('p', { class: 'muted small', text: n ? (n + ' working sets so far.' + (nAll > n ? ' Extras will be saved with this workout.' : '')) : (nAll ? 'Extras are saved on their own. Log a Gym or Home set to finish a workout.' : 'Log a set first.') })
     ]);
   }
 
@@ -403,10 +554,12 @@
         a.next ? h('p', { class: 'rec next' + (a.next.ready ? ' ready' : '') }, [h('span', { class: 'tag', text: a.next.ready ? 'Ready for more weight' : 'Next time' }), ' ' + a.next.text]) : null
       ]));
     });
+    extrasSummary().forEach(function (el) { kids.push(el); });
     if (anyReady) kids.splice(2, 0, h('div', { class: 'banner ready', text: 'Ready for more weight on at least one lift next time!' }));
     var nextW = st.workout === 'A' ? 'B' : 'A';
     kids.push(h('p', { text: 'Next up: ' + P.programs[st.program].label + ' ' + nextW + '. Rest a day in between.' }));
     kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { st.view = 'log'; render(); }, text: 'Edit this day' }));
+    kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { st.view = 'log'; st.pick = st.pick || ''; render(); var el = document.getElementById('oniko-add-ex'); if (el) el.scrollIntoView(); }, text: 'Add an exercise' }));
     return h('section', { class: 'card summary' }, kids);
   }
 
@@ -422,9 +575,12 @@
     } else {
       root.appendChild(picker());
       infoCards().forEach(function (c) { root.appendChild(c); });
-      var o = otherSets(); if (o) root.appendChild(o);
       dayItems().forEach(function (it, i) { root.appendChild(exCard(it, i)); });
-      root.appendChild(finishBox());
+      extrasBlock().forEach(function (c) { root.appendChild(c); });
+      root.appendChild(addExercise());
+      var mainSets = todaySets().some(function (s) { return dayItems().some(function (i) { return i.ex === s.ex; }); });
+      var mainSess = st.day.session && E.isMainProgram(st.day.session.program);
+      if (mainSess || mainSets || !st.day.session || !todaySets().length) root.appendChild(finishBox());
     }
     root.appendChild(h('footer', {}, [h('a', { href: CFG.logout, text: 'Sign out' })]));
     window.scrollTo(0, y);

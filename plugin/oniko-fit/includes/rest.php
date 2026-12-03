@@ -18,6 +18,7 @@ add_action('rest_api_init', function () {
         ['/effort', 'POST', 'oniko_fit_rest_effort', $m],
         ['/complete', 'POST', 'oniko_fit_rest_complete', $m],
         ['/prefs', 'POST', 'oniko_fit_rest_prefs', $m],
+        ['/extra', 'POST', 'oniko_fit_rest_extra', $m],
         ['/outbox', 'GET', 'oniko_fit_rest_outbox', 'oniko_fit_can_poll'],
         ['/ack', 'POST', 'oniko_fit_rest_ack', 'oniko_fit_can_poll'],
     ];
@@ -106,7 +107,10 @@ function oniko_fit_rest_day(WP_REST_Request $req) {
         'today' => oniko_fit_today(),
         'session' => $today,
         'history' => $history,
-        'prefs' => ['program' => in_array($prog, ['gym', 'home'], true) ? $prog : ''],
+        'prefs' => [
+            'program' => in_array($prog, ['gym', 'home'], true) ? $prog : '',
+            'custom_ex' => oniko_fit_custom_ex($uid),
+        ],
     ];
 }
 
@@ -126,8 +130,14 @@ function oniko_fit_rest_select(WP_REST_Request $req) {
     global $wpdb;
     $uid = get_current_user_id();
     $sess = oniko_fit_session($uid, $date, ['program' => $pw[0], 'workout' => $pw[1]]);
-    $wpdb->update(oniko_fit_t('sessions'), ['program' => $pw[0], 'workout' => $pw[1], 'updated_at' => current_time('mysql')],
-        ['id' => (int) $sess['id'], 'user_id' => $uid], ['%s', '%s', '%s'], ['%d', '%d']);
+    $fields = ['program' => $pw[0], 'workout' => $pw[1], 'updated_at' => current_time('mysql')];
+    $fmt = ['%s', '%s', '%s'];
+    // Extras-only days use program=extra. Picking Gym/Home A or B turns that row into a real workout (sets are kept).
+    if (!oniko_fit_is_main_program($sess['program']) && oniko_fit_is_main_program($pw[0]) && $sess['status'] === 'done') {
+        $fields['status'] = 'open';
+        $fmt[] = '%s';
+    }
+    $wpdb->update(oniko_fit_t('sessions'), $fields, ['id' => (int) $sess['id'], 'user_id' => $uid], $fmt, ['%d', '%d']);
     update_user_meta($uid, 'oniko_fit_program', $pw[0]);
     return ['ok' => true, 'session' => oniko_fit_session_out(oniko_fit_session($uid, $date))];
 }
@@ -183,7 +193,7 @@ function oniko_fit_rest_effort(WP_REST_Request $req) {
     $ex = (string) $req->get_param('ex');
     $tap = (string) $req->get_param('tap');
     $p = oniko_fit_program();
-    if (!$date || !isset($p['exercises'][$ex]) || !in_array($tap, ['Easy', 'Good', 'Hard', 'Grind', ''], true)) return oniko_fit_err('bad', 'Bad effort');
+    if (!$date || (!isset($p['exercises'][$ex]) && !oniko_fit_exercise($ex, get_current_user_id())) || !in_array($tap, ['Easy', 'Good', 'Hard', 'Grind', ''], true)) return oniko_fit_err('bad', 'Bad effort');
     global $wpdb;
     $uid = get_current_user_id();
     $sess = oniko_fit_session($uid, $date);
@@ -193,12 +203,6 @@ function oniko_fit_rest_effort(WP_REST_Request $req) {
     $wpdb->update(oniko_fit_t('sessions'), ['effort' => wp_json_encode((object) $eff), 'updated_at' => current_time('mysql')],
         ['id' => (int) $sess['id'], 'user_id' => $uid], ['%s', '%s'], ['%d', '%d']);
     return ['ok' => true, 'effort' => (object) $eff];
-}
-
-function oniko_fit_clean_line($s, $max = 240) {
-    $s = wp_strip_all_tags((string) $s);
-    $s = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $s);
-    return mb_substr(trim($s), 0, $max);
 }
 
 function oniko_fit_rest_complete(WP_REST_Request $req) {
@@ -222,18 +226,58 @@ function oniko_fit_rest_complete(WP_REST_Request $req) {
         $h = oniko_fit_clean_line($h, 240);
         if ($h !== '') $hl[] = $h;
     }
+    $q = oniko_fit_queue_outbox($uid, (int) $sess['id'], $date, $notes, $flags, $hl, true);
+    if (is_wp_error($q)) return $q;
+    $mailed = false;
+    $to = oniko_fit_notify_emails();
+    if ($to) {
+        $sess = oniko_fit_session($uid, $date);
+        $subject = sprintf('[Oniko Fit] %s — %s %s — %s', $q['rec']['member'], ucfirst($sess['program']), $sess['workout'], $date);
+        try {
+            $mailed = (bool) wp_mail($to, $subject, $q['rec']['summary_text'], ['Content-Type: text/plain; charset=UTF-8']);
+        } catch (\Throwable $t) {
+            $mailed = false;
+        }
+    }
+    return ['ok' => true, 'workout_id' => $q['rec']['workout_id'], 'revision' => $q['revision'], 'mailed' => $mailed, 'queued' => true, 'summary_text' => $q['rec']['summary_text']];
+}
+
+function oniko_fit_set_payload($s, $uid = 0) {
+    $out = ['ex' => $s['ex'], 'set_no' => $s['set_no'], 'reps' => $s['reps'], 'weight' => $s['weight'], 'warm' => $s['warm'], 'logged_under' => $s['program'] . ' ' . $s['workout']];
+    $def = oniko_fit_exercise($s['ex'], $uid);
+    if ($def && ($def['kind'] ?? '') === 'time') {
+        $out['secs'] = (int) ($s['secs'] ?? $s['reps']);
+        $out['kind'] = 'time';
+    }
+    return $out;
+}
+
+/* Bump revision, mark done, and queue a puller payload. Used by complete() and by extras logged on a finished (or extras-only) day. */
+function oniko_fit_queue_outbox($uid, $sid, $date, $notes, $flags, $hl, $complete = true) {
+    global $wpdb;
+    $sess = oniko_fit_session($uid, $date);
+    if (!$sess || (int) $sess['id'] !== (int) $sid) return oniko_fit_err('none', 'No session to queue', 404);
+    $sets = oniko_fit_sets_for($uid, [(int) $sid]);
+    if (!$sets) return oniko_fit_err('none', 'Log at least one set first.', 400);
     $rev = (int) $sess['revision'] + 1;
     $now = current_time('mysql');
-    $wpdb->update(oniko_fit_t('sessions'), [
-        'status' => 'done', 'notes' => $notes, 'flags' => wp_json_encode($flags), 'revision' => $rev,
-        'completed_at' => $now, 'updated_at' => $now,
-    ], ['id' => (int) $sess['id'], 'user_id' => $uid], ['%s', '%s', '%s', '%d', '%s', '%s'], ['%d', '%d']);
-    $user = wp_get_current_user();
+    $fields = ['revision' => $rev, 'updated_at' => $now];
+    $fmt = ['%d', '%s'];
+    if ($complete) {
+        $fields['status'] = 'done';
+        $fields['notes'] = $notes;
+        $fields['flags'] = wp_json_encode($flags);
+        $fields['completed_at'] = $sess['completed_at'] ?: $now;
+        $fmt = array_merge($fmt, ['%s', '%s', '%s', '%s']);
+    }
+    $wpdb->update(oniko_fit_t('sessions'), $fields, ['id' => (int) $sid, 'user_id' => $uid], $fmt, ['%d', '%d']);
+    $sess = oniko_fit_session($uid, $date);
+    $user = get_userdata($uid) ?: wp_get_current_user();
     $member = $user->display_name ?: $user->user_login;
     $rec = [
         'schema' => 'oniko-fit/1',
-        'workout_id' => 'oniko-' . (int) $sess['id'],
-        'session_id' => (int) $sess['id'],
+        'workout_id' => 'oniko-' . (int) $sid,
+        'session_id' => (int) $sid,
         'revision' => $rev,
         'user_id' => (int) $uid,
         'user_login' => $user->user_login,
@@ -241,32 +285,92 @@ function oniko_fit_rest_complete(WP_REST_Request $req) {
         'date' => $date,
         'program' => $sess['program'],
         'workout' => $sess['workout'],
-        'completed_at' => get_gmt_from_date($now, 'c'),
-        'sets' => array_map(function ($s) {
-            return ['ex' => $s['ex'], 'set_no' => $s['set_no'], 'reps' => $s['reps'], 'weight' => $s['weight'], 'warm' => $s['warm'], 'logged_under' => $s['program'] . ' ' . $s['workout']];
-        }, $sets),
+        'completed_at' => get_gmt_from_date($sess['completed_at'] ?: $now, 'c'),
+        'sets' => array_map(function ($s) use ($uid) { return oniko_fit_set_payload($s, $uid); }, $sets),
         'effort' => json_decode($sess['effort'] ?: '{}', true) ?: (object) [],
-        'flags' => $flags,
-        'notes' => $notes,
+        'flags' => $flags ?: (json_decode($sess['flags'] ?: '{}', true) ?: (object) []),
+        'notes' => $notes !== null ? $notes : (string) $sess['notes'],
         'highlights' => $hl,
     ];
     $text = oniko_fit_summary_text(array_merge($rec, ['effort' => (array) $rec['effort']]));
     $rec['summary_text'] = $text;
     $wpdb->insert(oniko_fit_t('outbox'), [
-        'user_id' => $uid, 'session_id' => (int) $sess['id'], 'revision' => $rev, 'payload' => wp_json_encode($rec),
+        'user_id' => $uid, 'session_id' => (int) $sid, 'revision' => $rev, 'payload' => wp_json_encode($rec),
         'status' => 'pending', 'created_at' => $now,
     ], ['%d', '%d', '%d', '%s', '%s', '%s']);
-    $mailed = false;
-    $to = oniko_fit_notify_emails();
-    if ($to) {
-        $subject = sprintf('[Oniko Fit] %s — %s %s — %s', $member, ucfirst($sess['program']), $sess['workout'], $date);
-        try {
-            $mailed = (bool) wp_mail($to, $subject, $text, ['Content-Type: text/plain; charset=UTF-8']);
-        } catch (\Throwable $t) {
-            $mailed = false;
-        }
+    return ['ok' => true, 'revision' => $rev, 'rec' => $rec, 'queued' => true];
+}
+
+function oniko_fit_rest_extra(WP_REST_Request $req) {
+    if ($e = oniko_fit_guard($req)) return $e;
+    $date = oniko_fit_req_date($req);
+    if (!$date) return oniko_fit_err('date', 'Bad date');
+    $uid = get_current_user_id();
+    $ex = (string) $req->get_param('ex');
+    $name = oniko_fit_clean_line($req->get_param('name'), 40);
+    $kind = (string) $req->get_param('kind');
+    $p = oniko_fit_program();
+    $def = $ex ? oniko_fit_exercise($ex, $uid) : null;
+    if (!$def && $name !== '') {
+        $got = oniko_fit_remember_custom($uid, $name, $kind === 'time' ? 'time' : 'load');
+        if (is_wp_error($got)) return oniko_fit_err('name', $got->get_error_message());
+        $ex = $got['id'];
+        $def = oniko_fit_exercise($ex, $uid);
     }
-    return ['ok' => true, 'workout_id' => $rec['workout_id'], 'revision' => $rev, 'mailed' => $mailed, 'queued' => true, 'summary_text' => $text];
+    if (!$def) return oniko_fit_err('ex', 'Pick an exercise or type a name.');
+    $timed = ($def['kind'] ?? '') === 'time';
+    $secs = $req->get_param('secs');
+    $reps = $req->get_param('reps');
+    if ($timed) {
+        if ($secs === null || $secs === '') $secs = $reps;
+        if (!is_numeric($secs) || (int) $secs != $secs || $secs < 1 || $secs > 3600) return oniko_fit_err('secs', 'Time must be 1 to 3600 seconds.');
+        $reps = (int) $secs;
+    } else {
+        if (!is_numeric($reps) || (int) $reps != $reps || $reps < 0 || $reps > 100) return oniko_fit_err('reps', 'Reps must be 0 to 100');
+        $reps = (int) $reps;
+    }
+    $weight = $req->get_param('weight');
+    if ($weight === null || $weight === '') $weight = 0;
+    if (!is_numeric($weight) || $weight < 0 || $weight > 2000) return oniko_fit_err('weight', 'Weight must be 0 to 2000');
+    $warm = filter_var($req->get_param('warm'), FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+    global $wpdb;
+    $sess = oniko_fit_session($uid, $date);
+    if (!$sess) $sess = oniko_fit_session($uid, $date, ['program' => 'extra', 'workout' => 'X']);
+    if (!$sess) return oniko_fit_err('sess', 'Could not start a session for this day.');
+    $t = oniko_fit_t('sets');
+    $n = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $t WHERE user_id = %d AND session_id = %d", $uid, (int) $sess['id']));
+    if ($n >= 80) return oniko_fit_err('many', 'That is a lot of sets for one day.');
+    $no = (int) $wpdb->get_var($wpdb->prepare("SELECT COALESCE(MAX(set_no),0) FROM $t WHERE user_id = %d AND session_id = %d AND ex = %s", $uid, (int) $sess['id'], $ex)) + 1;
+    $wpdb->insert($t, [
+        'user_id' => $uid, 'session_id' => (int) $sess['id'], 'wdate' => $date,
+        'program' => $sess['program'], 'workout' => $sess['workout'],
+        'ex' => $ex, 'set_no' => $no, 'reps' => $reps, 'weight' => round((float) $weight, 2), 'warm' => $warm,
+        'created_at' => current_time('mysql'),
+    ], ['%d', '%d', '%s', '%s', '%s', '%s', '%d', '%d', '%f', '%d', '%s']);
+    $wpdb->update(oniko_fit_t('sessions'), ['updated_at' => current_time('mysql')], ['id' => (int) $sess['id'], 'user_id' => $uid], ['%s'], ['%d', '%d']);
+    $sets = oniko_fit_sets_for($uid, [(int) $sess['id']]);
+    $queued = false; $revision = (int) $sess['revision'];
+    // Sync now if this day is already filed, or if it is extras-only (no Gym/Home workout to finish).
+    $main = oniko_fit_is_main_program($sess['program']);
+    if ($sess['status'] === 'done' || !$main) {
+        $flags = json_decode($sess['flags'] ?: '{}', true) ?: [];
+        $hl = [];
+        $defn = $def['name'] ?? $ex;
+        $work = array_values(array_filter($sets, function ($x) use ($ex) { return $x['ex'] === $ex && empty($x['warm']); }));
+        if ($work) {
+            $bits = array_map(function ($x) use ($timed) {
+                return $timed ? ((int) $x['reps'] . ' sec') : ($x['reps'] . ' x ' . rtrim(rtrim(number_format((float) $x['weight'], 1, '.', ''), '0'), '.'));
+            }, $work);
+            $hl[] = $defn . ': ' . count($work) . ' set' . (count($work) === 1 ? '' : 's') . ' (' . implode(', ', $bits) . ').';
+        }
+        $q = oniko_fit_queue_outbox($uid, (int) $sess['id'], $date, (string) $sess['notes'], $flags, $hl, true);
+        if (!is_wp_error($q)) { $queued = true; $revision = $q['revision']; }
+    }
+    return [
+        'ok' => true, 'id' => (int) $wpdb->insert_id, 'set_no' => $no, 'ex' => $ex,
+        'sets' => $sets, 'session' => oniko_fit_session_out(oniko_fit_session($uid, $date)),
+        'custom_ex' => oniko_fit_custom_ex($uid), 'queued' => $queued, 'revision' => $revision,
+    ];
 }
 
 function oniko_fit_rest_outbox(WP_REST_Request $req) {

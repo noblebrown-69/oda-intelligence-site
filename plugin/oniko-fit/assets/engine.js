@@ -7,7 +7,7 @@
 
   /* Must equal ONIKO_FIT_VERSION in oniko-fit.php (tests check). The app refuses to run with an
      engine from another release (a stale cached engine.js) and recovers instead. */
-  var VERSION = '1.0.5';
+  var VERSION = '1.0.6';
 
   var DB = [2, 3, 5, 8, 10, 12, 15, 17.5, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
   var MICRO = [
@@ -32,12 +32,14 @@
     return t;
   }
 
-  /* Volume = sets x reps x weight, warm-ups excluded. Body-weight/level moves count reps. */
+  /* Volume = sets x reps x weight, warm-ups excluded. Body-weight/level moves count reps. Timed moves count seconds. */
   function volume(sets, kind) {
     return working(sets).reduce(function (a, s) {
+      if (kind === 'time') return a + secsOf(s);
       return a + num(s.reps) * (kind === 'level' ? 1 : num(s.weight));
     }, 0);
   }
+  function secsOf(s) { return num(s.secs != null ? s.secs : s.reps); }
 
   function nextLoad(step, w) {
     w = num(w);
@@ -85,6 +87,72 @@
   }
 
   /* Next workout letter: strict A/B alternation from the last completed session of this program. */
+  /* Gym and home days drive rotation, week count and comeback. Extras-only days (program 'extra') do not. */
+  function isMainProgram(p) { return p === 'gym' || p === 'home'; }
+
+  function extraCatalog(program) { return (program && program.extras) || []; }
+
+  function isExtraEx(program, ex) {
+    if (!ex) return false;
+    if (String(ex).indexOf('c_') === 0) return true;
+    var def = program && program.exercises && program.exercises[ex];
+    if (def && (def.extra || def.custom)) return true;
+    return extraCatalog(program).some(function (x) { return (x.ex || x) === ex; });
+  }
+
+  function normName(s) {
+    return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  /* Stable id for a typed exercise: c_ plus a short slug, 32 chars max (the sets.ex column). */
+  function customId(name) {
+    var slug = normName(name).replace(/ /g, '_');
+    if (!slug) slug = 'ex';
+    return ('c_' + slug).slice(0, 32);
+  }
+
+  /* Resolve a typed name to a catalog chip, an already-remembered custom, or a new custom id. */
+  function resolveExtra(program, name, custom) {
+    var n = normName(name);
+    if (!n) return null;
+    var i, ex, def, label;
+    var extras = extraCatalog(program);
+    for (i = 0; i < extras.length; i++) {
+      ex = extras[i].ex || extras[i];
+      label = extras[i].label;
+      def = program.exercises && program.exercises[ex];
+      if (normName(label) === n || (def && normName(def.name) === n) || ex.replace(/_/g, ' ') === n) {
+        return { ex: ex, name: label || (def && def.name) || ex, kind: (def && def.kind) || 'load', existing: true, custom: false };
+      }
+    }
+    custom = custom || [];
+    for (i = 0; i < custom.length; i++) {
+      if (custom[i].id && normName(custom[i].name) === n) {
+        return { ex: custom[i].id, name: custom[i].name, kind: custom[i].kind || 'load', existing: true, custom: true };
+      }
+    }
+    return { ex: customId(name), name: String(name).replace(/\s+/g, ' ').trim().slice(0, 40), kind: 'load', existing: false, custom: true };
+  }
+
+  function setLine(def, s) {
+    def = def || { kind: 'load', unit: 'lb' };
+    if (def.kind === 'level') return String(s.reps);
+    if (def.kind === 'time') {
+      var t = secsOf(s) + ' sec';
+      if (num(s.weight)) t += ' + ' + fmt(num(s.weight)) + ' lb';
+      return t;
+    }
+    return s.reps + ' @ ' + fmt(num(s.weight)) + (def.unit ? ' ' + def.unit : '');
+  }
+
+  /* Shape of one set in an outbox / puller record. Timed extras also send secs (same value stored in reps). */
+  function setPayload(s, def) {
+    var out = { ex: s.ex, set_no: s.set_no, reps: num(s.reps), weight: num(s.weight), warm: !!s.warm,
+      logged_under: s.logged_under || ((s.program || '') + ' ' + (s.workout || '')).trim() };
+    if (def && def.kind === 'time') { out.secs = secsOf(s); out.kind = 'time'; }
+    return out;
+  }
+
   function suggestWorkout(history, program) {
     var last = null;
     (history || []).forEach(function (h) { if (h.program === program && h.done) last = h; });
@@ -120,7 +188,7 @@
 
   /* Session-level state: deload and comeback after a break. */
   function phase(history, today) {
-    var dates = (history || []).filter(function (h) { return h.done; }).map(function (h) { return h.date; }).filter(function (d) { return d < today; }).sort();
+    var dates = (history || []).filter(function (h) { return h.done && isMainProgram(h.program); }).map(function (h) { return h.date; }).filter(function (d) { return d < today; }).sort();
     var res = { week: 1, deload: false, reason: '', comeback: 1, comebackText: '' };
     if (!dates.length) return res;
     var first = dates[0], last = dates[dates.length - 1];
@@ -267,7 +335,13 @@
     var tv = volume(todaySets, kind), lv = volume(lastSets, kind);
     var unit = kind === 'level' ? '' : ' lb';
     var parts = [], dir = 0;
-    if (t.weight > l.weight) { dir = 1; parts.push('Heavier top set: ' + fmt(t.weight) + unit + ' (was ' + fmt(l.weight) + ')'); }
+    if (kind === 'time') {
+      var ts = secsOf(t), ls = secsOf(l);
+      if (t.reps && !t.secs) ts = num(t.reps);
+      if (l.reps && !l.secs) ls = num(l.reps);
+      if (ts > ls) { dir = 1; parts.push('Longer hold: ' + ts + ' sec (was ' + ls + ')'); }
+      else if (ts < ls) { dir = -1; parts.push('Shorter hold: ' + ts + ' sec (was ' + ls + ')'); }
+    } else if (t.weight > l.weight) { dir = 1; parts.push('Heavier top set: ' + fmt(t.weight) + unit + ' (was ' + fmt(l.weight) + ')'); }
     else if (t.weight < l.weight) { dir = -1; parts.push('Lighter top set: ' + fmt(t.weight) + unit + ' (was ' + fmt(l.weight) + ')'); }
     else if (t.reps > l.reps) { dir = 1; parts.push('More reps on your top set: ' + t.reps + ' (was ' + l.reps + ')'); }
     else if (t.reps < l.reps) { dir = -1; parts.push('Fewer reps on your top set: ' + t.reps + ' (was ' + l.reps + ')'); }
@@ -283,14 +357,15 @@
     var last = exSessions[exSessions.length - 1];
     if (!last) return 'Last time: nothing yet. This is your first time.';
     var w = working(last.sets);
-    var unit = def.kind === 'level' ? '' : (def.unit || 'lb');
-    var bits = w.map(function (s) { return def.kind === 'level' ? String(s.reps) : (s.reps + ' @ ' + fmt(num(s.weight))); });
-    return 'Last time (' + last.date + '): ' + bits.join(', ') + (unit && def.kind !== 'level' ? ' ' + unit : '') + (last.effort ? ' · felt ' + last.effort : '');
+    var bits = w.map(function (s) { return setLine(def, s); });
+    return 'Last time (' + last.date + '): ' + bits.join(', ') + (last.effort ? ' · felt ' + last.effort : '');
   }
 
   return {
     VERSION: VERSION, DB: DB, MICRO: MICRO, working: working, topSet: topSet, volume: volume, nextLoad: nextLoad, dropLoad: dropLoad,
     daysBetween: daysBetween, azToday: azToday, suggestWorkout: suggestWorkout, exHistory: exHistory, phase: phase,
-    twoFailsInRow: twoFailsInRow, recommend: recommend, compare: compare, lastTimeLine: lastTimeLine, fmt: fmt
+    twoFailsInRow: twoFailsInRow, recommend: recommend, compare: compare, lastTimeLine: lastTimeLine, fmt: fmt,
+    isMainProgram: isMainProgram, isExtraEx: isExtraEx, extraCatalog: extraCatalog, normName: normName, customId: customId,
+    resolveExtra: resolveExtra, setLine: setLine, setPayload: setPayload, secsOf: secsOf
   };
 }));
