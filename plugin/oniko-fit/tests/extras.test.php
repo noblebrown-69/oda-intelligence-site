@@ -3,7 +3,7 @@
 define('ABSPATH', __DIR__ . '/');
 define('ONIKO_FIT_DIR', dirname(__DIR__));
 define('ONIKO_FIT_FILE', ONIKO_FIT_DIR . '/oniko-fit.php');
-define('ONIKO_FIT_VERSION', '1.0.6');
+define('ONIKO_FIT_VERSION', '1.0.7');
 
 function wp_strip_all_tags($s) { return trim(preg_replace('/<[^>]*>/', '', (string) $s)); }
 function apply_filters($tag, $value) { return $value; }

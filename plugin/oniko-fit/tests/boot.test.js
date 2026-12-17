@@ -184,7 +184,7 @@ ok(/Hold \(seconds\)/.test(pg.app.textContent) && /Reps \+ weight/.test(pg.app.t
     clickLogInExtra('plank');
     await settle();
     ok(posted.some((x) => String(x.url).indexOf('extra') !== -1 && x.body.ex === 'plank' && x.body.secs === 40 && x.body.kind === 'time'), 'POST extra sends plank as a timed set of 40 sec');
-    ok(/40 sec/.test(pg2.app.textContent) && /Extra logged and saved/.test(pg2.app.textContent), 'logged plank shows 40 sec and a saved message');
+    ok(/40 sec/.test(pg2.app.textContent) && /Saved ✓ Planks, set 1: 40 sec/.test(pg2.app.textContent), 'logged plank shows 40 sec and a clear saved message');
     ok(pg2.win.OnikoApp.state.workout === 'A', 'logging an extra today does not change the suggested Gym letter');
 
     // Typed custom: "Hanging Knee Raises", reps + weight.

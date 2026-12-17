@@ -24,7 +24,7 @@
   try { TODAY = E.azToday(); } catch (e) { TODAY = null; }
   if (!TODAY || !/^\d{4}-\d{2}-\d{2}$/.test(TODAY) || Math.abs(E.daysBetween(CFG.today, TODAY)) > 1) TODAY = CFG.today;
   var qd = (location.search.match(/[?&]d=(\d{4}-\d{2}-\d{2})/) || [])[1];
-  var st = { date: (qd && qd <= TODAY) ? qd : TODAY, day: null, program: '', workout: '', busy: false, view: 'log', result: null, msg: '', custom: [], pick: '', newKind: 'load' };
+  var st = { date: (qd && qd <= TODAY) ? qd : TODAY, day: null, program: '', workout: '', busy: false, view: 'log', result: null, msg: '', custom: [], pick: '', newKind: 'load', draft: {}, draftDate: '', draftSkip: [], saved: null };
 
   function h(tag, attrs, kids) {
     var el = document.createElement(tag);
@@ -67,7 +67,7 @@
   }
 
   function load(date) {
-    st.date = date; st.busy = true; st.msg = '';
+    st.date = date; st.busy = true; st.msg = ''; st.saved = null;
     return api('GET', 'day?date=' + encodeURIComponent(date)).then(function (d) {
       st.day = d; st.busy = false;
       if (!d || typeof d !== 'object') throw new Error('The server sent an empty reply. Try again.');
@@ -134,18 +134,110 @@
     return ph;
   }
 
+  function newReqId() {
+    var a = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    return a.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+  }
+  function curRevision() { return st.day && st.day.session ? (st.day.session.revision | 0) : 0; }
+  /* Every write carries a req_id (retry-safe on the server) and the revision this screen last saw
+     (the server answers 409 with the fresh day if the day changed elsewhere). */
   function post(path, body) {
     if (st.busy) return Promise.resolve();
-    st.busy = true; render();
-    return api('POST', path, body).then(function (r) { st.busy = false; return r; }, function (e) { fail(e); throw e; });
+    st.busy = true; st.saved = null; render();
+    body = body || {};
+    body.req_id = newReqId();
+    if (body.date === st.date) body.base_revision = curRevision();
+    return api('POST', path, body).then(function (r) {
+      st.busy = false;
+      if (!r || typeof r !== 'object' || r.ok !== true) { var e = new Error('The server sent an unexpected reply.'); e.unsure = true; throw e; }
+      return r;
+    }, function (e) {
+      st.busy = false;
+      if (e && e.status === 409) { e.conflict = true; }
+      else if (!e || !e.status || e.status >= 500) { e = e || new Error('Network error'); e.unsure = true; }
+      throw e;
+    }).catch(function (e) { return recoverWrite(path, body, e); });
   }
+  /* After a failed or unclear write, reload the day from the server so the screen shows what is
+     really saved, and say plainly whether this set made it. */
+  function recoverWrite(path, body, e) {
+    if (e && (e.status === 401 || e.status === 403)) { fail(e); throw e; }
+    var before = todaySets().map(function (s) { return s.id; });
+    return api('GET', 'day?date=' + encodeURIComponent(st.date)).then(function (d) {
+      if (d && typeof d === 'object') {
+        if (!Array.isArray(d.history)) d.history = [];
+        st.day = d;
+        st.custom = (d.prefs && d.prefs.custom_ex) || st.custom;
+        adoptCustom(st.custom);
+      }
+      var now = todaySets().map(function (s) { return s.id; });
+      if (e && e.conflict) {
+        st.msg = 'This day was changed somewhere else, so it was reloaded. Check the sets below and try again.';
+      } else if (path === 'set' || path === 'extra') {
+        var added = now.filter(function (id) { return before.indexOf(id) === -1; }).length;
+        st.msg = added ? 'Saved. Your set is in the list below.' : 'That set was NOT saved (' + (e.message || 'error') + '). Please log it again.';
+        st.saved = added ? 'ok' : 'bad';
+      } else if (path === 'undo') {
+        var gone = before.filter(function (id) { return now.indexOf(id) === -1; }).length;
+        st.msg = gone ? 'Last set removed.' : 'Undo did not go through (' + (e.message || 'error') + '). Try again.';
+      } else {
+        st.msg = (e && e.message) || 'Something went wrong. Try again.';
+      }
+      render();
+      throw e;
+    }, function () {
+      st.msg = 'Could not reach the site. Check your connection, then reload the page to see what is saved.';
+      try { render(); } catch (x) { plainError(x); }
+      throw e;
+    });
+  }
+  function savedLine(ex, text) {
+    var sets = todaySets().filter(function (s) { return s.ex === ex; });
+    var last = sets[sets.length - 1];
+    return 'Saved ✓ ' + defOf(ex).name + (last ? ', set ' + sets.length + ': ' + setText(defOf(ex), last) : '') + (text ? '. ' + text : '.');
+  }
+  /* Keep what she typed (reps, weight, notes) across re-renders, per day. */
+  function keepDrafts() {
+    if (st.draftDate !== st.date) { st.draft = {}; st.draftDate = st.date; }
+    (function walk(n) {
+      (n.children || []).forEach(function (c) {
+        var id = c.id || (c.attrs && c.attrs.id);
+        if (id && (c.tagName === 'input' || c.tagName === 'textarea') && st.draftSkip.indexOf(id) === -1) {
+          var ty = c.type || (c.attrs && c.attrs.type) || '';
+          if (c.tagName === 'input' && ty === 'date') return;
+          if (c.tagName === 'input' && ty === 'checkbox') st.draft[id] = !!c.checked;
+          else st.draft[id] = c.value;
+        }
+        walk(c);
+      });
+    })(root);
+  }
+  function applyDrafts() {
+    if (st.draftDate !== st.date) return;
+    Object.keys(st.draft).forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      if ((el.type || (el.attrs && el.attrs.type)) === 'checkbox') el.checked = !!st.draft[id];
+      else if (st.draft[id] !== '' && st.draft[id] !== undefined) el.value = st.draft[id];
+    });
+  }
+  /* Forget the fields of a set that was just saved, so the card goes back to its defaults.
+     draftSkip stops the next keepDrafts() from picking the old values up again. */
+  function clearDraft(ids) { ids.forEach(function (id) { delete st.draft[id]; }); st.draftSkip = ids.slice(); }
 
   function selectWorkout(prog, w) {
     st.program = prog; st.workout = w;
     var has = todaySets().length || (st.day && st.day.session);
     render();
     var p = has ? post('select', { date: st.date, program: prog, workout: w }) : post('prefs', { program: prog });
-    p.then(function (r) { if (r && r.session && st.day.session) { st.day.session.program = prog; st.day.session.workout = w; } render(); }).catch(function () {});
+    p.then(function (r) {
+      if (r && r.session && st.day.session) {
+        st.day.session.program = prog; st.day.session.workout = w;
+        if (r.session.revision !== undefined) st.day.session.revision = r.session.revision;
+        if (r.session.done !== undefined) st.day.session.done = r.session.done;
+      }
+      render();
+    }).catch(function () {});
   }
 
   function logSet(item, repsEl, wEl, warm) {
@@ -154,14 +246,25 @@
     if (!(reps >= 0 && reps <= 100)) { repsEl.focus(); st.msg = 'Type how many reps you did.'; render(); return; }
     if (isNaN(w)) w = 0;
     post('set', { date: st.date, program: st.program, workout: st.workout, ex: item.ex, reps: reps, weight: w, warm: !!warm }).then(function (r) {
+      if (!r) return;
       if (!st.day.session) st.day.session = { program: st.program, workout: st.workout, effort: {}, flags: {}, sets: [] };
-      st.day.session.sets = r.sets; st.msg = warm ? 'Warm-up logged. It will not count toward progress.' : 'Set logged. Rest ' + restText() + '.';
+      st.day.session.sets = r.sets;
+      if (r.session) { st.day.session.revision = r.session.revision; st.day.session.done = r.session.done; }
+      else if (r.revision !== undefined) st.day.session.revision = r.revision;
+      clearDraft(['reps-' + item.ex, 'w-' + item.ex]);
+      st.saved = 'ok';
+      st.msg = savedLine(item.ex, warm ? 'Warm-up: it will not count toward progress.' : 'Rest ' + restText() + '.');
       render();
     }).catch(function () {});
   }
   function restText() { return st.program === 'gym' ? '2 to 3 minutes' : '90 seconds to 2 minutes'; }
   function undo(item) {
-    post('undo', { date: st.date, ex: item.ex }).then(function (r) { st.day.session.sets = r.sets; st.msg = 'Last set removed.'; render(); }).catch(function () {});
+    post('undo', { date: st.date, ex: item.ex }).then(function (r) {
+      if (!r) return;
+      st.day.session.sets = r.sets;
+      if (r.session) st.day.session.revision = r.session.revision;
+      st.msg = 'Last ' + defOf(item.ex).name + ' set removed.'; render();
+    }).catch(function () {});
   }
   function setEffort(item, tap) {
     post('effort', { date: st.date, ex: item.ex, tap: tap }).then(function (r) { st.day.session.effort = r.effort; render(); }).catch(function () {});
@@ -190,6 +293,7 @@
     def = def || { kind: 'load', unit: 'lb' };
     if (def.kind === 'level') return s.reps + ' reps · ' + (P.pushup_levels[(s.weight | 0) - 1] || 'level ' + s.weight);
     if (def.kind === 'time') return E.setLine(def, s);
+    if (!(parseFloat(s.weight) > 0)) return s.reps + ' reps';
     return s.reps + ' reps @ ' + E.fmt(s.weight) + ' ' + (def.unit || 'lb');
   }
 
@@ -417,6 +521,7 @@
       body.weight = w;
     }
     post('extra', body).then(function (r) {
+      if (!r) return;
       if (r.custom_ex) { st.custom = r.custom_ex; adoptCustom(st.custom); }
       if (r.session) {
         if (!st.day.session) st.day.session = r.session;
@@ -425,7 +530,9 @@
       if (!st.day.session) st.day.session = { program: 'extra', workout: 'X', effort: {}, flags: {}, sets: [] };
       st.day.session.sets = r.sets;
       st.pick = ex;
-      st.msg = r.queued ? 'Extra logged and saved. Your coach bots will pick it up shortly.' : 'Extra logged. It will go out when you log this workout.';
+      clearDraft(['r-' + ex, 's-' + ex, 'w-' + ex]);
+      st.saved = 'ok';
+      st.msg = savedLine(ex, r.queued ? 'Your coach bots will pick it up shortly.' : 'It will go out when you log this workout.');
       render();
     }).catch(function () {});
   }
@@ -497,7 +604,9 @@
       var def = defOf(ex), sets = todaySets().filter(function (s) { return s.ex === ex; });
       var work = E.working(sets), top = E.topSet(sets);
       var vol = E.volume(sets, def.kind);
-      var line = work.length + ' set' + (work.length === 1 ? '' : 's') + ' · ' + (top ? setText(def, top) : '') + (def.kind === 'time' ? ' · total ' + E.fmt(vol) + ' sec' : (def.kind === 'level' ? '' : ' · total ' + E.fmt(vol) + ' lb'));
+      var line = work.length + ' set' + (work.length === 1 ? '' : 's') + ': ' + sets.map(function (s) { return setText(def, s) + (s.warm ? ' warm-up' : ''); }).join('; ')
+        + (work.length > 1 && top ? ' · best set ' + setText(def, top) : '')
+        + (def.kind === 'time' ? ' · total ' + E.fmt(vol) + ' sec' : (def.kind === 'level' || !(top && top.weight > 0) ? '' : ' · total ' + E.fmt(vol) + ' lb'));
       if (effortMap()[ex]) line += ' · felt ' + effortMap()[ex];
       return h('div', { class: 'sum-ex extra' }, [h('h3', { text: def.name }), h('p', { text: line })]);
     });
@@ -549,7 +658,7 @@
       if (a.next && a.next.ready) anyReady = true;
       kids.push(h('div', { class: 'sum-ex' }, [
         h('h3', { text: a.def.name }),
-        h('p', { text: a.work.length + ' sets · top set ' + setText(a.def, top) + ' · total ' + E.fmt(vol) + (a.def.kind === 'level' ? ' reps' : ' lb') + (effortMap()[item.ex] ? ' · felt ' + effortMap()[item.ex] : '') }),
+        h('p', { text: a.work.length + ' set' + (a.work.length === 1 ? '' : 's') + ': ' + a.sets.map(function (s) { return setText(a.def, s) + (s.warm ? ' warm-up' : ''); }).join('; ') + (a.work.length > 1 ? ' · best set ' + setText(a.def, top) : '') + ' · total ' + E.fmt(vol) + (a.def.kind === 'level' ? ' reps' : ' lb') + (effortMap()[item.ex] ? ' · felt ' + effortMap()[item.ex] : '') }),
         a.cmp ? h('p', { class: 'cmp ' + (a.cmp.dir > 0 ? 'up' : a.cmp.dir < 0 ? 'down' : 'even'), text: a.cmp.text }) : null,
         a.next ? h('p', { class: 'rec next' + (a.next.ready ? ' ready' : '') }, [h('span', { class: 'tag', text: a.next.ready ? 'Ready for more weight' : 'Next time' }), ' ' + a.next.text]) : null
       ]));
@@ -565,15 +674,21 @@
 
   function render() {
     var y = window.scrollY;
+    keepDrafts();
+    st.draftSkip = [];
     root.textContent = '';
     root.appendChild(topBar());
     if (!st.day) { root.appendChild(h('p', { class: 'msg', text: st.msg || 'Loading…' })); return; }
     root.appendChild(dateBar());
-    if (st.msg) root.appendChild(h('p', { class: 'msg', role: 'status', text: st.msg }));
+    if (st.msg) root.appendChild(h('p', { class: 'msg' + (st.saved === 'ok' ? ' ok' : st.saved === 'bad' ? ' bad' : ''), role: 'status', text: st.msg }));
     if (st.view === 'done') {
       root.appendChild(summary());
     } else {
       root.appendChild(picker());
+      var ss = st.day.session;
+      if (ss && !E.isMainProgram(ss.program) && todaySets().length) {
+        root.appendChild(h('div', { class: 'banner extra-day', text: 'Extra day: everything you log today is saved together as one ' + niceDate(st.date) + ' log. The ' + P.programs[st.program].label + ' ' + st.workout + ' cards below are only there if you want them.' }));
+      }
       infoCards().forEach(function (c) { root.appendChild(c); });
       dayItems().forEach(function (it, i) { root.appendChild(exCard(it, i)); });
       extrasBlock().forEach(function (c) { root.appendChild(c); });
@@ -583,6 +698,7 @@
       if (mainSess || mainSets || !st.day.session || !todaySets().length) root.appendChild(finishBox());
     }
     root.appendChild(h('footer', {}, [h('a', { href: CFG.logout, text: 'Sign out' })]));
+    applyDrafts();
     window.scrollTo(0, y);
   }
 

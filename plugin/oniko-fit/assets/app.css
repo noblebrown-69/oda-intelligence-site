@@ -110,3 +110,6 @@ body.oniko-fit-page{background:#0b0709}
 .oniko .kind button{min-height:48px}
 .oniko .ex.extra{border-style:dashed}
 .oniko .sum-ex.extra h3::after{content:" extra";font-size:.7rem;letter-spacing:.12em;color:var(--muted);font-weight:600}
+.oniko .msg.ok{background:rgba(94,230,160,.1);border-color:rgba(94,230,160,.55);color:#d9ffe9;font-weight:600}
+.oniko .msg.bad{background:rgba(225,29,46,.14);border-color:#ff3b4a;color:#ffd9dc;font-weight:600}
+.oniko .banner.extra-day{font-weight:500;font-size:15px}

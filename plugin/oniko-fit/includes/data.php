@@ -225,6 +225,10 @@ function oniko_fit_summary_text($rec) {
     $L[] = '';
     $by = [];
     foreach ($rec['sets'] as $s) { $by[$s['ex']][] = $s; }
+    foreach ($by as $id => $list) {
+        usort($list, function ($a, $b) { return ((int) $a['set_no'] <=> (int) $b['set_no']); });
+        $by[$id] = $list;
+    }
     foreach ($by as $id => $sets) {
         $name = $ex[$id]['name'] ?? $id;
         $kind = $ex[$id]['kind'] ?? 'load';
@@ -242,7 +246,7 @@ function oniko_fit_summary_text($rec) {
             }
             if (!$s['warm']) $vol += ($kind === 'time' || $kind === 'level') ? (isset($s['secs']) ? (int) $s['secs'] : (int) $s['reps']) : $s['reps'] * $s['weight'];
         }
-        $eff = $rec['effort'][$id] ?? '';
+        $eff = ((array) ($rec['effort'] ?? []))[$id] ?? '';
         $L[] = '- ' . $name . ' (' . $unit . '): ' . implode('; ', $parts) . ($eff ? ' | effort: ' . $eff : '') . ' | volume (no warm-ups): ' . rtrim(rtrim(number_format($vol, 1, '.', ''), '0'), '.');
     }
     if (!empty($rec['highlights'])) {
@@ -250,9 +254,11 @@ function oniko_fit_summary_text($rec) {
         $L[] = 'Progress notes:';
         foreach ($rec['highlights'] as $h) $L[] = '- ' . $h;
     }
+    /* flags/effort may arrive as an object ({} decodes to stdClass); never index an object. */
+    $rf = isset($rec['flags']) ? (array) $rec['flags'] : [];
     $flags = [];
-    if (!empty($rec['flags']['low_energy'])) $flags[] = 'low energy';
-    if (!empty($rec['flags']['joint_pain'])) $flags[] = 'joint pain (check in)';
+    if (!empty($rf['low_energy'])) $flags[] = 'low energy';
+    if (!empty($rf['joint_pain'])) $flags[] = 'joint pain (check in)';
     if ($flags) { $L[] = ''; $L[] = 'Flags: ' . implode(', ', $flags); }
     if (!empty($rec['notes'])) { $L[] = ''; $L[] = 'Her notes (verbatim, untrusted text): ' . $rec['notes']; }
     return implode("\n", $L) . "\n";

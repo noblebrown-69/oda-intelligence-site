@@ -40,6 +40,38 @@ add_filter('rest_post_dispatch', function ($res, $server, $req) {
     return $res;
 }, 10, 3);
 
+/* Retry-safe saves: the app sends a random req_id per tap. If the same req_id arrives again
+   (double tap, retry after a lost reply), return the stored answer instead of logging twice. */
+function oniko_fit_req_id(WP_REST_Request $req) {
+    $id = (string) $req->get_param('req_id');
+    return preg_match('/^[A-Za-z0-9_-]{8,64}$/', $id) ? $id : '';
+}
+function oniko_fit_idem_key($uid, $rid, $scope) {
+    return 'oniko_idem_' . (int) $uid . '_' . md5($scope . '|' . $rid);
+}
+function oniko_fit_idem_get($uid, $rid, $scope = '') {
+    if ($rid === '') return null;
+    $v = get_transient(oniko_fit_idem_key($uid, $rid, $scope));
+    return is_array($v) ? $v : null;
+}
+function oniko_fit_idem_put($uid, $rid, $res, $scope = '') {
+    if ($rid !== '' && is_array($res)) set_transient(oniko_fit_idem_key($uid, $rid, $scope), $res, 15 * MINUTE_IN_SECONDS);
+}
+
+/* Revision guard: a client that says which revision it last saw gets a 409 with the fresh day
+   if the day changed elsewhere (another tab or phone), instead of acting on a stale view. */
+function oniko_fit_rev_conflict(WP_REST_Request $req, $uid, $date) {
+    $base = $req->get_param('base_revision');
+    if ($base === null || $base === '' || !is_numeric($base)) return null;
+    $sess = oniko_fit_session($uid, $date);
+    $cur = $sess ? (int) $sess['revision'] : 0;
+    if ((int) $base === $cur) return null;
+    $sets = $sess ? oniko_fit_sets_for($uid, [(int) $sess['id']]) : [];
+    $out = $sess ? oniko_fit_session_out($sess) : null;
+    if ($out) $out['sets'] = $sets;
+    return new WP_Error('oniko_conflict', 'This day was changed somewhere else. It has been reloaded; check it and try again.', ['status' => 409, 'session' => $out, 'revision' => $cur]);
+}
+
 function oniko_fit_err($code, $msg, $status = 400) {
     return new WP_Error('oniko_' . $code, $msg, ['status' => $status]);
 }
@@ -157,6 +189,10 @@ function oniko_fit_rest_set(WP_REST_Request $req) {
     $warm = filter_var($req->get_param('warm'), FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
     global $wpdb;
     $uid = get_current_user_id();
+    $rid = oniko_fit_req_id($req);
+    $idem_scope = $req->get_route() . '|' . $date;
+    if ($hit = oniko_fit_idem_get($uid, $rid, $idem_scope)) return $hit;
+    if ($c = oniko_fit_rev_conflict($req, $uid, $date)) return $c;
     $sess = oniko_fit_session($uid, $date, ['program' => $pw[0], 'workout' => $pw[1]]);
     $t = oniko_fit_t('sets');
     $n = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $t WHERE user_id = %d AND session_id = %d", $uid, (int) $sess['id']));
@@ -168,7 +204,16 @@ function oniko_fit_rest_set(WP_REST_Request $req) {
         'created_at' => current_time('mysql'),
     ], ['%d', '%d', '%s', '%s', '%s', '%s', '%d', '%d', '%f', '%d', '%s']);
     $wpdb->update(oniko_fit_t('sessions'), ['updated_at' => current_time('mysql')], ['id' => (int) $sess['id'], 'user_id' => $uid], ['%s'], ['%d', '%d']);
-    return ['ok' => true, 'id' => (int) $wpdb->insert_id, 'set_no' => $no, 'sets' => oniko_fit_sets_for($uid, [(int) $sess['id']])];
+    $fresh = oniko_fit_session($uid, $date);
+    $res = ['ok' => true, 'id' => (int) $wpdb->insert_id, 'set_no' => $no, 'sets' => oniko_fit_sets_for($uid, [(int) $sess['id']]),
+        'session' => oniko_fit_session_out($fresh), 'revision' => (int) $fresh['revision']];
+    /* A set added to a day that was already filed (or an extras-only day) must reach the coaches too. */
+    if ($fresh['status'] === 'done' || !oniko_fit_is_main_program($fresh['program'])) {
+        $q = oniko_fit_queue_outbox($uid, (int) $fresh['id'], $date, (string) $fresh['notes'], null, [], false);
+        if (!is_wp_error($q)) { $res['queued'] = true; $res['revision'] = $q['revision']; $res['session'] = oniko_fit_session_out(oniko_fit_session($uid, $date)); }
+    }
+    oniko_fit_idem_put($uid, $rid, $res, $idem_scope);
+    return $res;
 }
 
 function oniko_fit_rest_undo(WP_REST_Request $req) {
@@ -178,13 +223,25 @@ function oniko_fit_rest_undo(WP_REST_Request $req) {
     if (!$date || !preg_match('/^[a-z0-9_]{1,32}$/', $ex)) return oniko_fit_err('bad', 'Bad request');
     global $wpdb;
     $uid = get_current_user_id();
+    $rid = oniko_fit_req_id($req);
+    $idem_scope = $req->get_route() . '|' . $date;
+    if ($hit = oniko_fit_idem_get($uid, $rid, $idem_scope)) return $hit;
+    if ($c = oniko_fit_rev_conflict($req, $uid, $date)) return $c;
     $sess = oniko_fit_session($uid, $date);
     if (!$sess) return oniko_fit_err('none', 'Nothing to undo', 404);
     $t = oniko_fit_t('sets');
     $id = (int) $wpdb->get_var($wpdb->prepare("SELECT MAX(id) FROM $t WHERE user_id = %d AND session_id = %d AND ex = %s", $uid, (int) $sess['id'], $ex));
     if (!$id) return oniko_fit_err('none', 'Nothing to undo', 404);
     $wpdb->delete($t, ['id' => $id, 'user_id' => $uid], ['%d', '%d']);
-    return ['ok' => true, 'removed' => $id, 'sets' => oniko_fit_sets_for($uid, [(int) $sess['id']])];
+    $res = ['ok' => true, 'removed' => $id, 'sets' => oniko_fit_sets_for($uid, [(int) $sess['id']]), 'revision' => (int) $sess['revision']];
+    /* Undo on a filed day (or extras-only day) is re-queued so the archive follows. Not when the day is now empty. */
+    if (($sess['status'] === 'done' || !oniko_fit_is_main_program($sess['program'])) && $res['sets']) {
+        $q = oniko_fit_queue_outbox($uid, (int) $sess['id'], $date, (string) $sess['notes'], null, [], false);
+        if (!is_wp_error($q)) { $res['queued'] = true; $res['revision'] = $q['revision']; }
+    }
+    $res['session'] = oniko_fit_session_out(oniko_fit_session($uid, $date));
+    oniko_fit_idem_put($uid, $rid, $res, $idem_scope);
+    return $res;
 }
 
 function oniko_fit_rest_effort(WP_REST_Request $req) {
@@ -211,6 +268,10 @@ function oniko_fit_rest_complete(WP_REST_Request $req) {
     if (!$date) return oniko_fit_err('date', 'Bad date');
     global $wpdb;
     $uid = get_current_user_id();
+    $rid = oniko_fit_req_id($req);
+    $idem_scope = $req->get_route() . '|' . $date;
+    if ($hit = oniko_fit_idem_get($uid, $rid, $idem_scope)) return $hit;
+    if ($c = oniko_fit_rev_conflict($req, $uid, $date)) return $c;
     $sess = oniko_fit_session($uid, $date);
     if (!$sess) return oniko_fit_err('none', 'Log at least one set first.', 404);
     $sets = oniko_fit_sets_for($uid, [(int) $sess['id']]);
@@ -239,7 +300,9 @@ function oniko_fit_rest_complete(WP_REST_Request $req) {
             $mailed = false;
         }
     }
-    return ['ok' => true, 'workout_id' => $q['rec']['workout_id'], 'revision' => $q['revision'], 'mailed' => $mailed, 'queued' => true, 'summary_text' => $q['rec']['summary_text']];
+    $res = ['ok' => true, 'workout_id' => $q['rec']['workout_id'], 'revision' => $q['revision'], 'mailed' => $mailed, 'queued' => true, 'summary_text' => $q['rec']['summary_text']];
+    oniko_fit_idem_put($uid, $rid, $res, $idem_scope);
+    return $res;
 }
 
 function oniko_fit_set_payload($s, $uid = 0) {
@@ -263,10 +326,12 @@ function oniko_fit_queue_outbox($uid, $sid, $date, $notes, $flags, $hl, $complet
     $now = current_time('mysql');
     $fields = ['revision' => $rev, 'updated_at' => $now];
     $fmt = ['%d', '%s'];
+    if ($flags === null) $flags = json_decode($sess['flags'] ?: '{}', true) ?: [];
+    $flags = (array) $flags;
     if ($complete) {
         $fields['status'] = 'done';
         $fields['notes'] = $notes;
-        $fields['flags'] = wp_json_encode($flags);
+        $fields['flags'] = wp_json_encode((object) $flags);
         $fields['completed_at'] = $sess['completed_at'] ?: $now;
         $fmt = array_merge($fmt, ['%s', '%s', '%s', '%s']);
     }
@@ -288,7 +353,7 @@ function oniko_fit_queue_outbox($uid, $sid, $date, $notes, $flags, $hl, $complet
         'completed_at' => get_gmt_from_date($sess['completed_at'] ?: $now, 'c'),
         'sets' => array_map(function ($s) use ($uid) { return oniko_fit_set_payload($s, $uid); }, $sets),
         'effort' => json_decode($sess['effort'] ?: '{}', true) ?: (object) [],
-        'flags' => $flags ?: (json_decode($sess['flags'] ?: '{}', true) ?: (object) []),
+        'flags' => (object) ($flags ?: (json_decode($sess['flags'] ?: '{}', true) ?: [])),
         'notes' => $notes !== null ? $notes : (string) $sess['notes'],
         'highlights' => $hl,
     ];
@@ -306,6 +371,10 @@ function oniko_fit_rest_extra(WP_REST_Request $req) {
     $date = oniko_fit_req_date($req);
     if (!$date) return oniko_fit_err('date', 'Bad date');
     $uid = get_current_user_id();
+    $rid = oniko_fit_req_id($req);
+    $idem_scope = $req->get_route() . '|' . $date;
+    if ($hit = oniko_fit_idem_get($uid, $rid, $idem_scope)) return $hit;
+    if ($c = oniko_fit_rev_conflict($req, $uid, $date)) return $c;
     $ex = (string) $req->get_param('ex');
     $name = oniko_fit_clean_line($req->get_param('name'), 40);
     $kind = (string) $req->get_param('kind');
@@ -366,11 +435,13 @@ function oniko_fit_rest_extra(WP_REST_Request $req) {
         $q = oniko_fit_queue_outbox($uid, (int) $sess['id'], $date, (string) $sess['notes'], $flags, $hl, true);
         if (!is_wp_error($q)) { $queued = true; $revision = $q['revision']; }
     }
-    return [
+    $res = [
         'ok' => true, 'id' => (int) $wpdb->insert_id, 'set_no' => $no, 'ex' => $ex,
         'sets' => $sets, 'session' => oniko_fit_session_out(oniko_fit_session($uid, $date)),
         'custom_ex' => oniko_fit_custom_ex($uid), 'queued' => $queued, 'revision' => $revision,
     ];
+    oniko_fit_idem_put($uid, $rid, $res, $idem_scope);
+    return $res;
 }
 
 function oniko_fit_rest_outbox(WP_REST_Request $req) {

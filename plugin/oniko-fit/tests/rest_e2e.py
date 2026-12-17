@@ -109,11 +109,11 @@ s, d = p.call("GET", "outbox"); ok(len(d["items"]) == 0, "nothing pending after 
 r = subprocess.run([sys.executable, os.environ["PULLER"]], env=env, capture_output=True, text=True); ok(r.returncode == 0 and r.stdout == "", "second run is a no-op")
 # re-complete day 1 -> revision 2 replaces, no duplicate
 v.call("POST", "set", {"date": D1, "program": "gym", "workout": "A", "ex": "iso_row", "reps": 5, "weight": 15})
-s, d = v.call("POST", "complete", {"date": D1}); ok(d["revision"] == 2, "re-complete bumps revision")
-r = subprocess.run([sys.executable, os.environ["PULLER"]], env=env, capture_output=True, text=True); ok('"updated": 1' in r.stdout, "revision 2 updates archive")
+s, d = v.call("POST", "complete", {"date": D1}); ok(d["revision"] == 3, "re-complete bumps revision (1.0.7: the set added to the finished day was re-queued as revision 2)")
+r = subprocess.run([sys.executable, os.environ["PULLER"]], env=env, capture_output=True, text=True); ok('"updated": 2' in r.stdout, "newer revisions update archive (set on finished day + re-complete)")
 con = sqlite3.connect(db)
 ok(con.execute("select count(*) from workouts").fetchone()[0] == 2, "archive has 2 workouts (idempotent)")
-ok(con.execute("select revision from workouts where workout_id like 'oniko-%' order by wdate limit 1").fetchone()[0] == 2, "archive keeps latest revision")
+ok(con.execute("select revision from workouts where workout_id like 'oniko-%' order by wdate limit 1").fetchone()[0] == 3, "archive keeps latest revision")
 ok(con.execute("select count(*) from sets where warm=1").fetchone()[0] == 1, "warm flag archived")
 # replaying an old record must not downgrade
 s, d = p.call("GET", "outbox?status=acked")
@@ -126,9 +126,29 @@ ok(r.returncode == 0 and os.listdir(os.path.join(tmp, "bk")), "backup copy writt
 s, _ = p.call("POST", "set", {"date": D1, "program": "gym", "workout": "A", "ex": "v_squat", "reps": 5, "weight": 1}); ok(s in (401, 403), "poller cannot log sets")
 s, _ = Client(basic="member:" + os.environ["V_APP"]).call("POST", "ack", {"ids": [1]}); ok(s in (401, 403), "member cannot ack")
 
-mail = open(os.environ["MAILLOG"]).read().splitlines()
-m = json.loads(mail[0])
-ok(len(mail) == 3 and m["subject"] == "[Oniko Fit] the member — Gym A — 2026-11-02" and m["to"] == ["bot-a@example.test", "bot-b@example.test"], "mail stub: subject + recipients")
+def read_mail(expect):
+    """Poll the mail stub log until it has `expect` lines (the log may live in a container and be
+    copied out, so it can lag a moment behind the requests). Returns the lines seen."""
+    import time
+    cmd = os.environ.get("MAILLOG_CMD")  # e.g. "docker exec oniko1216-wp cat /tmp/maillog.jsonl"
+    lines = []
+    deadline = time.time() + 15
+    while True:
+        try:
+            if cmd:
+                text = subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout
+            else:
+                text = open(os.environ["MAILLOG"]).read()
+            lines = text.splitlines()
+        except FileNotFoundError:
+            lines = []
+        if len(lines) >= expect or time.time() > deadline:
+            return lines
+        time.sleep(0.25)
+
+mail = read_mail(3)
+m = json.loads(mail[0]) if mail else {}
+ok(len(mail) == 3 and m.get("subject") == "[Oniko Fit] the member — Gym A — 2026-11-02" and m.get("to") == ["bot-a@example.test", "bot-b@example.test"], "mail stub: subject + recipients")
 # manifest + sw
 man = json.loads(urllib.request.urlopen(BASE + "/?oniko_fit=manifest").read())
 ok(man["scope"] == "/oniko/" and man["start_url"] == "/oniko/" and len(man["icons"]) == 2, "manifest scope/start_url/icons")
