@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project Sanada — Sovereign AI on a Shoestring · Oda Intelligence</title>
+<meta name="description" content="How Project Sanada put a 35B mixture-of-experts model, an offline library, taint-gated email and local image generation on a 2012 desktop with a 6 GB GPU.">
+<link rel="icon" href="https://odaintelligence.com/wp-content/themes/oda-intelligence/assets/oda-crest.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;1,9..40,400&display=swap">
+<link rel="stylesheet" href="https://odaintelligence.com/wp-content/themes/oda-intelligence/assets/site.css?ver=1.1.0">
+<link rel="stylesheet" href="https://odaintelligence.com/wp-content/themes/oda-intelligence/assets/mark-iv.css?ver=1.1.0">
+<link rel="stylesheet" href="https://odaintelligence.com/wp-content/themes/oda-intelligence/assets/mark-iv-site/mark-iv-site.css?ver=4.0.1">
+<style>
+  /* Scoped enhancements for Project Sanada page — strictly on-palette */
+  .sanada-hero-art { width: 100%; height: auto; max-height: 60vh; object-fit: cover; object-position: center 42%; display: block; border-bottom: 1px solid var(--line); }
+  .sanada-svg-fig svg { width: 100%; height: auto; display: block; border-radius: 12px; }
+  .sanada-art-fig img { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; background: #070708; }
+  .sanada-pre {
+    background: #0d0c0f;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--crimson);
+    border-radius: 8px;
+    padding: 1rem 1.2rem;
+    overflow-x: auto;
+    margin: 1.2rem 0 1.6rem;
+    max-width: 56rem;
+    font-size: 0.86rem;
+    line-height: 1.55;
+  }
+  .sanada-pre code { color: #e8e4dc; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .m4-doc ul, .m4-doc ol { padding-left: 1.35rem; margin: 0.8rem 0 1.3rem; }
+  .m4-doc li { margin-bottom: 0.45rem; }
+  .m4-doc strong { color: #f3ede0; font-weight: 500; }
+  .m4-doc th.n { text-align: right; }
+  .sanada-gh-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin: 2.2rem 0 1.6rem;
+    padding: 1.15rem 1.4rem;
+    background: #0d0c0f;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--gold);
+    max-width: 56rem;
+  }
+  .sanada-gh-bar p { margin: 0; color: var(--muted); font-size: 0.94rem; }
+  .sanada-gh-bar strong { color: var(--gold); display: block; font-family: "Cormorant Garamond", Georgia, serif; font-size: 1.25rem; margin-bottom: 0.15rem; }
+  @media (max-width: 720px) {
+    .m4-stats { grid-template-columns: repeat(2, 1fr); }
+    .m4-toc { columns: 1; }
+    .oda-nav nav { flex-wrap: wrap; gap: 0.85rem; }
+  }
+</style>
+</head>
+<body class="page-sanada">
+<header class="oda-nav">
+  <a class="oda-brand" href="https://odaintelligence.com/">
+    <img src="https://odaintelligence.com/wp-content/themes/oda-intelligence/assets/oda-crest.png" alt="" width="36" height="36">
+    <span>ODA</span>
+  </a>
+  <nav>
+    <a href="https://odaintelligence.com/">Home</a>
+    <a href="https://odaintelligence.com/how-oda-works/">How Oda works</a>
+    <a href="https://odaintelligence.com/sanada/" aria-current="page">Sanada</a>
+    <a href="https://odaintelligence.com/plugins/">Plugins</a>
+    <a href="https://odaintelligence.com/measured-results/">Results</a>
+    <a href="https://odaintelligence.com/chat/">Chat</a>
+    <a href="https://odaintelligence.com/contact/">Contact</a>
+    <div class="oda-nav-item has-sub">
+      <a href="/yukan/" class="oda-nav-parent">Yukan</a>
+      <div class="oda-subnav" role="menu">
+        <a href="/yukan/" role="menuitem">Today&apos;s Edition</a>
+        <a href="/yukan/archive/" role="menuitem">Archive</a>
+      </div>
+    </div>
+  </nav>
+</header>
+
+<main class="m4">
+  <header class="m4-hero">
+    <img class="sanada-hero-art" src="/sanada/assets/sanada-hero.webp" alt="Crimson-lacquered samurai kabuto helmet on an obsidian stand beneath an etched gold Rokumonsen emblem" width="1280" height="720" fetchpriority="high">
+    <div class="m4-wrap">
+      <p class="eyebrow">Oda Intelligence · Project Sanada · Sovereign Local AI</p>
+      <h1>Sovereign AI on a Shoestring</h1>
+      <p class="lede">How Project Sanada put a 35B mixture-of-experts model, an offline library, safe email and local image generation on a 2012 desktop with a 6 GB GPU</p>
+      <div class="m4-cta">
+        <a class="btn gold" href="https://github.com/noblebrown-69/sanada" target="_blank" rel="noopener">Inspect the Code on GitHub</a>
+        <a class="btn ghost" href="#what-it-costs">See Full Cost Breakdown</a>
+        <a class="btn ghost" href="#diagram-arch">Architecture Diagrams</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="m4-wrap m4-doc">
+    <div class="m4-stats" aria-label="Measured highlights">
+      <div><b>$326</b><span>Upgrades bought (RTX 3050 6 GB + 32 GB RAM)</span></div>
+      <div><b>3.5 MB</b><span>All 5 native C++ binaries combined (~18 MiB RSS)</span></div>
+      <div><b>5,693 MiB</b><span>Qwen4-35B-A3B + embeddings on 6 GB VRAM</span></div>
+      <div><b>0 / 312</b><span>Mail red-team leaks (312 injections blocked)</span></div>
+    </div>
+
+    <div class="sanada-gh-bar">
+      <div>
+        <strong>Open-source MIT reference implementation</strong>
+        <p>Every C++ daemon, test suite, bot template, and systemd unit is published cleanly at <code>noblebrown-69/sanada</code>.</p>
+      </div>
+      <a class="btn gold" href="https://github.com/noblebrown-69/sanada" target="_blank" rel="noopener">github.com/noblebrown-69/sanada</a>
+    </div>
+
+    <nav class="m4-toc" aria-label="Contents"><a href="#the-claim">1. The claim</a><a href="#the-hardware-as-measured">2. The hardware, as measured</a><a href="#what-it-costs">3. What It Costs</a><a href="#what-we-started-with-and-why-it-did-not-fit">4. What we started with, and why it did not fit</a><a href="#the-replacement-five-small-c-programs">5. The replacement: five small C++ programs</a><a href="#fitting-a-35b-moe-and-image-generation-onto-6-gb">6. Fitting a 35B MoE and image generation onto 6 GB</a><a href="#making-small-local-models-reliable">7. Making small local models reliable</a><a href="#email-that-cannot-be-talked-into-anything">8. Email that cannot be talked into anything</a><a href="#memory-recall-and-routines">9. Memory, recall and routines</a><a href="#test-suites">10. Test suites</a><a href="#lessons-learned">11. Lessons learned</a><a href="#replicating-the-approach">12. Replicating the approach</a><a href="#known-gaps">13. Known gaps</a></nav>
+
+    <p>*An engineering write-up. Every number below was measured on the machine and comes from live command output, \<code>BUILD-LOG.md\</code>, \<code>PHASE2.md\</code>, git history or the service journal. Where a figure is not recorded, this write-up says so. Hardware prices in section 3 are refurbished and upgrade prices checked on December 11–12, 2026, before tax and shipping.*</p>
+
+<h2 id="the-claim">1. The claim</h2>
+
+<p>&quot;Local AI&quot; usually means one of two things. Either it is a chat box that answers from a small model's weights and makes things up when asked about the world, or it is a pile of Python services that needs a workstation-class GPU to feel quick. We wanted a third thing: a <strong>private, sovereign, daily-driver assistant</strong> with several specialist bots, tools, memory, scheduled jobs, email and image generation. It had to run on hardware most people already own or can buy used.</p>
+
+<p>The machine is an <strong>HP Compaq Elite 8300 SFF</strong> from the Ivy Bridge era. The GPU is a <strong>70 W, slot-powered RTX 3050 6 GB</strong>. After four days of work (December 14–18, 2026), the result is:</p>
+
+<ul><li>A <strong>35B-parameter mixture-of-experts model</strong> (about 3B parameters active per token) that serves every bot, with its attention and KV cache on the GPU and its routed experts in system RAM.</li><li><strong>Local image generation</strong> (Z-Image Turbo Q4 at 1024×1024) on the same 6 GB card. The chat model steps aside for each picture and comes back afterwards.</li><li>An <strong>offline knowledge base</strong>: all of English Wikipedia without images, plus a 1,685-work historical library, searched before the web on fact questions.</li><li>A <strong>native tool-using agent harness</strong> that keeps a 32k context from overflowing, catches a model that claims work it never did, and jails every command.</li><li><strong>Email with a taint gate</strong>: incoming mail is sanitized, scanned and read by a quarantined model pass. Once a turn has touched mail, outbound actions are blocked, and a message only goes out after a human confirms it.</li><li>A stack whose own glue is <strong>five static C++ binaries</strong>. Open WebUI, Hermes Agent and llama-swap are gone from the request path.</li></ul>
+
+<p>The lesson that runs through all of it: <strong>on budget hardware, the scarce resources are VRAM, RAM bandwidth and prompt tokens. Spend them on the model, not on the glue, and move behaviour out of prose and into code.</strong></p>
+
+<h2 id="the-hardware-as-measured">2. The hardware, as measured</h2>
+
+<div class="m4-tw"><table><thead><tr><th>Part</th><th>Measured / recorded</th></tr></thead><tbody><tr><td>CPU</td><td>Intel Core i7-3770 (Ivy Bridge), 4 cores / 8 threads, 3.40 GHz. Has AVX and F16C; <strong>no AVX2, FMA, BMI2 or AVX-512</strong></td></tr><tr><td>RAM</td><td class="n">32 GB DDR3-1600, dual channel (~20 GB/s). \<code>free -h\</code> reports 31 GiB total</td></tr><tr><td>GPU</td><td>NVIDIA GeForce RTX 3050, <strong>6,144 MiB</strong> VRAM, driver 580.196.07. Low-profile, 70 W, slot-powered, PCIe x8 card in a gen3 x8 slot</td></tr><tr><td>Disk</td><td class="n">931.5 GB PNY CS900 SATA SSD (system) and 223.6 GB Kingston SA400 SSD</td></tr><tr><td>Network</td><td class="n">802.11n Wi-Fi only (~1–2 MB/s real downloads)</td></tr><tr><td>OS</td><td>Ubuntu 24.04 base, kernel 7.0.0-44-generic</td></tr></tbody></table></div>
+
+<p>Two constraints shaped every decision. <strong>The CPU has no AVX2</strong>, so \<code>ik_llama.cpp\</code> was skipped (its CPU backend wants AVX2), and llama.cpp was built with \<code>-DGGML_AVX2=OFF -DGGML_FMA=OFF\</code> and \<code>-mtune=ivybridge\</code>. <strong>The GPU has 6 GB</strong>, and it also drives the desktop. A dense model that fills the card leaves no room for context, and a 35B model cannot fit on it at all.</p>
+
+<p>Live snapshot, December 18, 2026, 17:36 MST, idle:</p>
+
+<p>\<code>\</code>\` $ nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader NVIDIA GeForce RTX 3050, 6144 MiB, 580.196.07</p>
+
+<p>$ free -h total   used   free   shared  buff/cache   available Mem:            31Gi   11Gi   620Mi   182Mi        19Gi        19Gi Swap:          2.0Gi  2.0Gi    10Mi \<code>\</code>\`</p>
+
+<p>The 19 GiB of &quot;buff/cache&quot; is mostly the 35B's memory-mapped weights sitting in the page cache. That is by design: llama.cpp mmaps the model, so the kernel keeps the weights in RAM and can reclaim them if something else needs the memory.</p>
+
+<h2 id="what-it-costs">3. What It Costs</h2>
+
+<p>The Compaq was already owned, so the money actually spent went on three upgrades. The figures below are Amazon prices from December 2026, before tax and shipping. For anyone starting from scratch, refurbished prices for the base machine were checked on December 11–12, 2026.</p>
+
+<h3 id="upgrades-bought">Upgrades bought</h3>
+
+<div class="m4-tw"><table><thead><tr><th>Part</th><th>Why</th><th>Price</th></tr></thead><tbody><tr><td>MSI Gaming RTX 3050 LP 6G OC (6 GB GDDR6, low-profile, 70 W slot-powered)</td><td>The GPU; runs on the stock 240 W PSU, so no PSU swap</td><td class="n">$259.99</td></tr><tr><td>32 GB DDR3-1600 kit (4×8 GB, non-ECC UDIMM)</td><td>Holds the 35B MoE's experts in RAM</td><td class="n">$65.88 (kits ranged $65.88–$88.99)</td></tr><tr><td>PNY CS900 1 TB 2.5&quot; SATA III SSD</td><td>Optional: holds the 35B/9B GGUFs, image weights and the offline Wikipedia + book library</td><td class="n">$119.99</td></tr><tr><td><strong>Upgrades only</strong> (GPU + 32 GB RAM)</td><td>Starting from an existing office SFF</td><td class="n"><strong>$325.87</strong></td></tr><tr><td><strong>Upgrades with the 1 TB SSD</strong></td><td></td><td class="n"><strong>$445.86</strong></td></tr></tbody></table></div>
+
+<h3 id="base-machine-refurbished-december-2026">Base machine, refurbished, December 2026</h3>
+
+<div class="m4-tw"><table><thead><tr><th>Machine</th><th>Configuration</th><th>Price</th></tr></thead><tbody><tr><td>HP Compaq Elite 8300 SFF</td><td>i7-3770 / 8 GB / 240 GB SSD (REFURB.io)</td><td class="n">$299</td></tr><tr><td>HP Compaq Elite 8300 SFF</td><td>i7-3770 / 16 GB / 500 GB (Reebelo)</td><td class="n">$329.99</td></tr><tr><td>HP Compaq Elite 8300 SFF</td><td>i7-3770 / 16 GB (Amazon Renewed)</td><td class="n">$436.26</td></tr><tr><td>Dell OptiPlex 7010 SFF (same Ivy Bridge / DDR3 generation)</td><td>Amazon Renewed</td><td class="n">$120</td></tr></tbody></table></div>
+
+<p>Refurbished HP Compaq Elite 8300 SFF units with the i7-3770 and the stock 240 W PSU ran <strong>$299 to $436</strong>. Used local or eBay office SFFs of the same generation often go lower than the $120 OptiPlex.</p>
+
+<h3 id="full-build-totals-before-tax-and-shipping">Full build totals (before tax and shipping)</h3>
+
+<div class="m4-tw"><table><thead><tr><th>Starting point</th><th>Base + GPU + 32 GB RAM</th><th>With the 1 TB SSD</th></tr></thead><tbody><tr><td>Existing office SFF (upgrades only)</td><td class="n">$325.87</td><td class="n">$445.86</td></tr><tr><td>Refurbished HP Compaq Elite 8300 SFF ($299–$436)</td><td>~$625–$770</td><td>~$745–$890</td></tr><tr><td>Refurbished Dell OptiPlex 7010 SFF ($120)</td><td>~$446</td><td>~$566</td></tr></tbody></table></div>
+
+<h3 id="buyer-notes">Buyer notes</h3>
+
+<ul><li><strong>Buy the SFF (or the MT tower), not the Ultra-Slim (USDT).</strong> The USDT 8300 cannot fit a PCIe graphics card.</li><li><strong>No PSU swap.</strong> The 70 W slot-powered RTX 3050 LP runs on the stock 240 W PSU with no extra power cable. Confirm the low-profile bracket is included.</li><li><strong>Update the BIOS first.</strong> Flash the Elite 8300 BIOS to the final HP release (v03.08, 2019) before installing an RTX 30-series card, to avoid black-screen boot issues.</li><li><strong>The 1 TB SSD is optional</strong> if a stock 240 GB SSD is kept, but 1 TB comfortably holds the models, image weights and the offline library (the Wikipedia file alone is 49 GiB).</li></ul>
+
+<h2 id="what-we-started-with-and-why-it-did-not-fit">4. What we started with, and why it did not fit</h2>
+
+<p>The first stack was the obvious one: <strong>llama.cpp</strong> for inference, <strong>llama-swap</strong> to put several models behind one OpenAI-compatible endpoint, <strong>Open WebUI</strong> for chat, <strong>SearXNG</strong> for private web search, <strong>Hermes Agent</strong> for tool use, and <strong>Tailscale</strong> for HTTPS access from the phone and other machines.</p>
+
+<p>It worked, but a measured audit on December 15 showed how much of the machine went to plumbing:</p>
+
+<div class="m4-tw"><table><thead><tr><th>Component</th><th>Language / runtime</th><th>Disk</th><th>Idle RAM</th><th>Cold start</th><th>Verdict</th></tr></thead><tbody><tr><td>llama.cpp b13326</td><td>C/C++, CUDA</td><td class="n">377 MB</td><td class="n">9B 1.6 GB, embed 1.9 GB</td><td class="n">9B ~3.7 s</td><td>keep</td></tr><tr><td>llama-swap v282</td><td>Go</td><td class="n">45–48 MB</td><td>~57 MB, plus an nvidia-smi poller</td><td>&lt;1 s</td><td>rewritten as sanada-models</td></tr><tr><td>Open WebUI 0.14</td><td>Python + Svelte, CPU torch</td><td class="n">2.5–2.7 GB</td><td class="n">748 MB RSS (1,060 MB cgroup)</td><td class="n">16.1 s warm, 34.4 s cold</td><td>rewritten as sanadad</td></tr><tr><td>SearXNG</td><td>Python + granian</td><td class="n">198 MB</td><td class="n">153–190 MB</td><td class="n">0.94–2.4 s</td><td>kept only as search fallback</td></tr><tr><td>Hermes Agent v1.0.4</td><td>Python 3.14 + Node</td><td class="n">2.6–2.8 GB</td><td>CLI, no daemon</td><td>--version 0.72 s</td><td>retired, replaced by sanada-agent</td></tr><tr><td>Tailscale 1.106.6</td><td>Go</td><td class="n">77 MB</td><td class="n">48 MB</td><td>service</td><td>keep</td></tr></tbody></table></div>
+
+<p>The glue alone took <strong>about 5.3 GB of disk and about 0.9 GB of idle RAM</strong>. The target was under 10 MB of disk and under 30 MB of RAM.</p>
+
+<p>Four failures made the case for rewriting:</p>
+
+<ol><li><strong>Open WebUI used about 10% of itself.</strong> Auth, users, Ollama, arena, channels, notes, pipelines, voice and a tool marketplace all shipped and sat unused. It also made a hidden title-generation LLM call on every new chat, and its search path reached first token in 7.4 s.</li><li><strong>Hermes could not run at all by the time of the audit.</strong> It refuses context windows under 64,000 tokens, so it needed a separate \<code>agent\</code> lane: the 9B at 64k with a q4 KV cache. That lane &quot;no longer fits next to the desktop (cudaMalloc OOM by 384 MiB), so every Hermes turn fails after ~6 min of retries.&quot; Its prompt was about 5.3k tokens, of which 3,474 were tool schemas for 11 tools, three of them meta-tools.</li><li><strong>Native tool calling made the 9B hallucinate.</strong> In Open WebUI's native function-calling mode, about 7.1k tokens of tool specs were added to every new chat, and the 9B still answered &quot;current bitcoin price&quot; from its weights. It made up $108,450 and gave no sources.</li><li><strong>Prompt text was doing jobs that code should do.</strong> Of the persona's 1,006 tokens, about 260 (26%) told the model to run \<code>date\</code>, use search tools or preserve URLs, and the chat path had none of those tools.</li></ol>
+
+<h2 id="the-replacement-five-small-c-programs">5. The replacement: five small C++ programs</h2>
+
+<figure class="m4-fig sanada-art-fig">
+  <img src="/sanada/assets/sanada-forge.webp" alt="Five forged obsidian and gold blocks on a dark lacquered surface beside crimson silk" width="1280" height="720" loading="lazy">
+  <figcaption>Five small compiled C++ binaries replacing a sprawling container and Python stack — lean enough to leave 19 GiB of RAM free on a 2012 office desktop.</figcaption>
+</figure>
+
+<figure class="m4-fig sanada-svg-fig" id="diagram-arch">
+<svg viewBox="0 0 1120 670" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Project Sanada System Architecture</title>
+  <desc id="arch-desc">Five native C++ binaries totaling 3.5 MB on disk and about 18 MiB RSS running over llama.cpp on a Compaq Elite 8300 SFF with an RTX 3050 6 GB.</desc>
+  <defs>
+    <marker id="arr-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#c9a227"/>
+    </marker>
+    <style>
+      .s-eye { font: 500 11px "DM Sans", system-ui, sans-serif; fill: #c9a227; letter-spacing: 2.6px; }
+      .s-h1 { font: 600 30px "Cormorant Garamond", Georgia, serif; fill: #e8e4dc; }
+      .s-sub { font: italic 500 15px "Cormorant Garamond", Georgia, serif; fill: #b7b0a4; }
+      .s-box { fill: #0d0c0f; stroke: rgba(201,162,39,0.48); stroke-width: 1; }
+      .s-bar { fill: #9a1c1c; }
+      .s-bt { font: 600 17px "Cormorant Garamond", Georgia, serif; fill: #c9a227; }
+      .s-tx { font: 400 12.5px "DM Sans", system-ui, sans-serif; fill: #e8e4dc; }
+      .s-mu { font: 400 12px "DM Sans", system-ui, sans-serif; fill: #b7b0a4; }
+      .s-gd { font: 500 12px "DM Sans", system-ui, sans-serif; fill: #c9a227; }
+      .s-tg { font: 500 10px "DM Sans", system-ui, sans-serif; fill: #b7b0a4; letter-spacing: 1.6px; }
+      .s-ln { stroke: #c9a227; stroke-width: 1.25; fill: none; }
+    </style>
+  </defs>
+  <rect x="0.5" y="0.5" width="1119" height="669" rx="12" fill="#070708" stroke="rgba(201,162,39,0.28)"/>
+
+  <!-- Header -->
+  <text x="36" y="38" class="s-eye">ARCHITECTURE</text>
+  <text x="36" y="72" class="s-h1">The Project Sanada stack</text>
+  <text x="36" y="95" class="s-sub">Five small C++ binaries, one 6 GB GPU, zero Python or Docker.</text>
+  <line x1="36" y1="112" x2="1084" y2="112" stroke="rgba(201,162,39,0.22)"/>
+
+  <!-- Top Row: Entry Surfaces -->
+  <g transform="translate(36,132)">
+    <rect width="328" height="66" rx="8" class="s-box"/><rect x="0" y="6" width="3" height="54" rx="1.5" class="s-bar"/>
+    <text x="16" y="27" class="s-bt">Browser &amp; Phone Web UI</text>
+    <text x="16" y="47" class="s-mu">Single-page UI over private Tailscale HTTPS</text>
+  </g>
+  <g transform="translate(396,132)">
+    <rect width="328" height="66" rx="8" class="s-box"/><rect x="0" y="6" width="3" height="54" rx="1.5" class="s-bar"/>
+    <text x="16" y="27" class="s-bt">Scheduled Routines</text>
+    <text x="16" y="47" class="s-mu">Cron schedules · quiet hours · honest failure logs</text>
+  </g>
+  <g transform="translate(756,132)">
+    <rect width="328" height="66" rx="8" class="s-box"/><rect x="0" y="6" width="3" height="54" rx="1.5" class="s-bar"/>
+    <text x="16" y="27" class="s-bt">Inbound Email (IMAP)</text>
+    <text x="16" y="47" class="s-mu">DKIM + SPF verified · taint-gated before read</text>
+  </g>
+
+  <!-- Arrows Top -> sanadad -->
+  <line x1="200" y1="198" x2="200" y2="226" class="s-ln" marker-end="url(#arr-gold)"/>
+  <line x1="560" y1="198" x2="560" y2="226" class="s-ln" marker-end="url(#arr-gold)"/>
+  <line x1="920" y1="198" x2="920" y2="226" class="s-ln" marker-end="url(#arr-gold)"/>
+
+  <!-- Middle Control Layer: sanadad -->
+  <g transform="translate(36,232)">
+    <rect width="1048" height="106" rx="8" class="s-box"/><rect x="0" y="6" width="3.5" height="94" rx="1.5" class="s-bar"/>
+    <text x="18" y="28" class="s-bt">sanadad · the control plane</text>
+    <text x="1030" y="26" text-anchor="end" class="s-tg">1.7 MB BINARY · ~10 MiB RSS</text>
+    <text x="18" y="51" class="s-tx">HTTP server, 9 specialist bots, tool loop, SQLite FTS5 chat recall, memory &amp; routine proposals, taint-gated mail client</text>
+    <text x="18" y="72" class="s-mu">Enforces context budgets, command jails, loop brakes, and outbound taint locks in compiled C++ — never in prompt prose</text>
+    <text x="18" y="92" class="s-gd">55/55 core tests · 152/152 agent tests · 34/34 routine tests · 312/312 mail red-team blocks</text>
+  </g>
+
+  <!-- Arrows sanadad -> 4 worker binaries -->
+  <line x1="160" y1="338" x2="160" y2="368" class="s-ln" marker-end="url(#arr-gold)"/>
+  <line x1="426" y1="338" x2="426" y2="368" class="s-ln" marker-end="url(#arr-gold)"/>
+  <line x1="693" y1="338" x2="693" y2="368" class="s-ln" marker-end="url(#arr-gold)"/>
+  <line x1="958" y1="338" x2="958" y2="368" class="s-ln" marker-end="url(#arr-gold)"/>
+
+  <!-- 4 Worker Binaries -->
+  <g transform="translate(36,374)">
+    <rect width="248" height="106" rx="8" class="s-box"/><rect x="0" y="6" width="3" height="94" rx="1.5" class="s-bar"/>
+    <text x="14" y="27" class="s-bt">sanada-models</text>
+    <text x="14" y="46" class="s-gd">644 KB · ~2.5 MiB RSS</text>
+    <text x="14" y="66" class="s-mu">GPU swap supervisor</text>
+    <text x="14" y="83" class="s-mu">Idle unload &amp; OpenAI proxy</text>
+    <text x="14" y="98" class="s-mu">Zero double-booking on 6 GB</text>
+  </g>
+  <g transform="translate(302,374)">
+    <rect width="248" height="106" rx="8" class="s-box"/><rect x="0" y="6" width="3" height="94" rx="1.5" class="s-bar"/>
+    <text x="14" y="27" class="s-bt">sanada-kb</text>
+    <text x="14" y="46" class="s-gd">428 KB · ~1.5 MiB RSS</text>
+    <text x="14" y="66" class="s-mu">SQLite FTS5 + vector search</text>
+    <text x="14" y="83" class="s-mu">250+ offline reference books</text>
+    <text x="14" y="98" class="s-mu">Grounded citations, no bluffing</text>
+  </g>
+  <g transform="translate(569,374)">
+    <rect width="248" height="106" rx="8" class="s-box"/><rect x="0" y="6" width="3" height="94" rx="1.5" class="s-bar"/>
+    <text x="14" y="27" class="s-bt">sanada-tools</text>
+    <text x="14" y="46" class="s-gd">276 KB · ~1.3 MiB RSS</text>
+    <text x="14" y="66" class="s-mu">Web search &amp; RSS feeds</text>
+    <text x="14" y="83" class="s-mu">Clean HTML-to-text fetch</text>
+    <text x="14" y="98" class="s-mu">Domain allowlists &amp; caps</text>
+  </g>
+  <g transform="translate(836,374)">
+    <rect width="248" height="106" rx="8" class="s-box"/><rect x="0" y="6" width="3" height="94" rx="1.5" class="s-bar"/>
+    <text x="14" y="27" class="s-bt">sanada-image</text>
+    <text x="14" y="46" class="s-gd">436 KB · ~2.2 MiB RSS</text>
+    <text x="14" y="66" class="s-mu">Z-Image Turbo Q4 (4 steps)</text>
+    <text x="14" y="83" class="s-mu">~25 s render on RTX 3050</text>
+    <text x="14" y="98" class="s-mu">Borrows GPU via swap group</text>
+  </g>
+
+  <!-- Arrows workers -> inference/hardware -->
+  <line x1="160" y1="480" x2="160" y2="508" class="s-ln" marker-end="url(#arr-gold)"/>
+  <line x1="426" y1="480" x2="555" y2="508" class="s-ln" marker-end="url(#arr-gold)"/>
+  <line x1="958" y1="480" x2="900" y2="508" class="s-ln" marker-end="url(#arr-gold)"/>
+
+  <!-- Bottom Row: Inference + Hardware -->
+  <g transform="translate(36,514)">
+    <rect width="466" height="84" rx="8" class="s-box"/><rect x="0" y="6" width="3" height="72" rx="1.5" class="s-bar"/>
+    <text x="16" y="26" class="s-bt">llama.cpp · Qwen4-35B-A3B (Q4_K_M)</text>
+    <text x="16" y="47" class="s-gd">5,428 MiB VRAM · --n-cpu-moe 37 · 22–28 tok/s decode</text>
+    <text x="16" y="67" class="s-mu">Active 3B experts per token · attention + KV hot in VRAM</text>
+  </g>
+  <g transform="translate(520,514)">
+    <rect width="234" height="84" rx="8" class="s-box"/><rect x="0" y="6" width="3" height="72" rx="1.5" class="s-bar"/>
+    <text x="14" y="26" class="s-bt">nomic-embed-text</text>
+    <text x="14" y="47" class="s-gd">112 MiB VRAM · pinned</text>
+    <text x="14" y="67" class="s-mu">Shared by KB &amp; recall</text>
+  </g>
+  <g transform="translate(772,514)">
+    <rect width="312" height="84" rx="8" class="s-box"/><rect x="0" y="6" width="3" height="72" rx="1.5" class="s-bar"/>
+    <text x="14" y="26" class="s-bt">Compaq Elite 8300 SFF (2012)</text>
+    <text x="14" y="47" class="s-gd">i7-3770 · 32 GB DDR3 · RTX 3050 6 GB</text>
+    <text x="14" y="67" class="s-mu">70 W slot-powered GPU · ~19 GiB RAM free</text>
+  </g>
+
+  <!-- Summary Footer Bar -->
+  <rect x="36" y="614" width="1048" height="30" rx="6" fill="#0d0c0f" stroke="rgba(201,162,39,0.28)"/>
+  <text x="52" y="633" class="s-gd">Total custom stack:</text>
+  <text x="178" y="633" class="s-tx">5 native C++ binaries · 3.5 MB on disk · ~18 MiB live RSS · zero Docker · zero Python runtime</text>
+  <text x="1084" y="661" text-anchor="end" class="s-mu" style="font-size:11px">Oda Intelligence · Project Sanada · fully local</text>
+</svg>
+<figcaption>The five compiled C++ binaries that replaced Open WebUI, Docker, and Python: 3.5 MB total on disk, ~18 MiB combined RSS, leaving nearly the entire 2012 desktop for model weights.</figcaption>
+</figure>
+
+<p>The rewrite followed one rule: *the live stack keeps serving until a replacement passes its gate in \<code>evals/\</code>; the swap is one \<code>tailscale serve\</code> line and is reversible.* Each piece was built beside the old one on a side port, compared, and only then cut over.</p>
+
+<p>\<code>\</code>\<code> phone / desktop browser │  tailnet HTTPS ▼ tailscale serve :443 │ ▼ ┌─────────────────────────────┐        ┌──────────────────────────┐ │ sanadad  :3001              │───────▶│ sanada-kb  :3010         │ │ UI, bots, chat pipeline,    │        │ offline Wikipedia (ZIM)  │ │ router, search, RAG, memory,│        │ + Terguson library (FTS5)│ │ agent loop, mail, routines, │        └──────────────────────────┘ │ chat index, digests         │ └──────────┬──────────────────┘        ┌──────────────────────────┐ │                           │ SearXNG :8888            │ │                           │ (fallback only)          │ ▼                           └──────────────────────────┘ ┌─────────────────────────────┐ │ sanada-models  :8080        │  one OpenAI-compatible endpoint │ aliases, filters,           │ │ &quot;gpu&quot; swap group            │ └──┬──────────┬──────────┬────┘ │          │          │ ▼          ▼          ▼ smart 35B   fast 9B    embed 0.6B        image: sanada-image ──▶ sd-cli (preloaded) (on demand) (always on)      (Z-Image Turbo Q4 / SD 1.5) └──────── gpu swap group: one resident at a time ────────┘ \</code>\<code>\</code></p>
+
+<div class="m4-tw"><table><thead><tr><th>Binary</th><th>Size on disk</th><th>Live RSS (Dec 18, 17:36 MST)</th><th>Job</th></tr></thead><tbody><tr><td>\<code>sanadad\</code></td><td class="n">10,755,296 B</td><td class="n">11,936 KB</td><td>Web UI, bots, router, search, RAG, agent harness, mail, routines, digests</td></tr><tr><td>\<code>sanada-models\</code></td><td class="n">2,417,616 B</td><td class="n">29,376 KB</td><td>Model manager on :8080 (replaces llama-swap)</td></tr><tr><td>\<code>sanada-kb\</code></td><td class="n">41,703,744 B (ICU data linked in)</td><td class="n">724,584 KB</td><td>Offline Wikipedia + Terguson lookup</td></tr><tr><td>\<code>sanada-tools\</code></td><td class="n">1,883,360 B</td><td>—</td><td>Bot helpers: feeds, mail drafts, to-dos, ledger, workouts</td></tr><tr><td>\<code>sanada-image\</code></td><td class="n">2,339,728 B</td><td>idle when not drawing</td><td>Image worker in the GPU swap group</td></tr><tr><td>\<code>sanada-agent\</code></td><td class="n">2,295,248 B</td><td>—</td><td>CLI agent, shares \<code>common/agent_core.hpp\</code> with sanadad</td></tr></tbody></table></div>
+
+<p>The models themselves dominate memory, as they should:</p>
+
+<div class="m4-tw"><table><thead><tr><th>Process</th><th>RSS</th><th>Notes</th></tr></thead><tbody><tr><td>llama-server, smart 35B</td><td class="n">27,580,368 KB</td><td class="n">8,799,372 KB anonymous + 18,653,016 KB file-backed (mmap), 32,748 KB swapped</td></tr><tr><td>llama-server, embed 0.6B</td><td class="n">417,528 KB</td><td>weights in RAM, \<code>-ngl 0\</code></td></tr><tr><td>SearXNG (granian + worker)</td><td class="n">3,320 KB + 73,132 KB</td><td>fallback search only</td></tr></tbody></table></div>
+
+<h3 id="before-and-after-component-by-component">Before and after, component by component</h3>
+
+<div class="m4-tw"><table><thead><tr><th></th><th>Before</th><th>After</th></tr></thead><tbody><tr><td>Front end</td><td>Open WebUI: 2.5 GB disk, ~750 MB RSS, 16–34 s start, warm TTFT 113 ms</td><td>sanadad at first release: 2.69 MB static, 4 MB RSS, ready in 0.38 ms, warm TTFT 90 ms</td></tr><tr><td>Search TTFT</td><td class="n">7.4 s baseline, 2,332–3,084 prompt tokens, plus a hidden query-generation call</td><td class="n">2.4 s, 1,262–1,525 prompt tokens, query built in code</td></tr><tr><td>RAG indexing</td><td>Open WebUI: 31-chunk document in 20.9 s</td><td>sanadad: 7.1 s; chunking byte-identical to Open WebUI's splitter</td></tr><tr><td>Model manager</td><td>llama-swap: 47,671,184 B, 48,200 KB RSS (peak 67,020 KB) + poller</td><td>sanada-models: 2,417,616 B, 4,220 KB RSS after start (peak 6,616 KB)</td></tr><tr><td>Agent prompt</td><td>Hermes: 808 tokens of boilerplate + 3,474 of tool schemas ≈ 4.3k</td><td>sanada-agent: 584 + schemas = 1.51k, runs on a 32k window</td></tr></tbody></table></div>
+
+<p>Agent task times, Hermes against sanada-agent:</p>
+
+<div class="m4-tw"><table><thead><tr><th>Test</th><th>Hermes (\<code>agent\</code> lane, 64k)</th><th>sanada-agent (\<code>fast\</code>, 32k)</th></tr></thead><tbody><tr><td>Read a file</td><td>PASS, 24.3 s</td><td>PASS, 3.3 s</td></tr><tr><td>Run a command</td><td>PASS, 8.1 s</td><td>PASS, 2.8 s</td></tr><tr><td>Memory recall, new session</td><td>PASS, 11.7 s</td><td>PASS, 2.4 s</td></tr></tbody></table></div>
+
+<p>Hermes was retired on December 15. Open WebUI was stopped and disabled on December 16, once the owner said to keep building on the custom interface. llama-swap was replaced the same day, with <strong>3.5 s of downtime</strong> at cutover and identical deterministic outputs on every alias.</p>
+
+<h2 id="fitting-a-35b-moe-and-image-generation-onto-6-gb">6. Fitting a 35B MoE and image generation onto 6 GB</h2>
+
+<figure class="m4-fig sanada-svg-fig" id="diagram-vram">
+<svg viewBox="0 0 1120 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="vram-title vram-desc">
+  <title id="vram-title">6 GB VRAM Budget and GPU Swap Groups</title>
+  <desc id="vram-desc">How Qwen4-35B-A3B uses 5,428 MiB of the RTX 3050 6 GB VRAM alongside 112 MiB pinned embeddings, and swaps cleanly with Z-Image Turbo Q4 at 4,763 MiB.</desc>
+  <defs>
+    <marker id="arr-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#c9a227"/>
+    </marker>
+    <style>
+      .v-eye { font: 500 11px "DM Sans", system-ui, sans-serif; fill: #c9a227; letter-spacing: 2.6px; }
+      .v-h1 { font: 600 30px "Cormorant Garamond", Georgia, serif; fill: #e8e4dc; }
+      .v-sub { font: italic 500 15px "Cormorant Garamond", Georgia, serif; fill: #b7b0a4; }
+      .v-box { fill: #0d0c0f; stroke: rgba(201,162,39,0.45); stroke-width: 1; }
+      .v-bt { font: 600 18px "Cormorant Garamond", Georgia, serif; fill: #c9a227; }
+      .v-tx { font: 400 12.5px "DM Sans", system-ui, sans-serif; fill: #e8e4dc; }
+      .v-mu { font: 400 12px "DM Sans", system-ui, sans-serif; fill: #b7b0a4; }
+      .v-gd { font: 500 12px "DM Sans", system-ui, sans-serif; fill: #c9a227; }
+      .v-dk { font: 600 12px "DM Sans", system-ui, sans-serif; fill: #0d0b08; }
+    </style>
+  </defs>
+  <rect x="0.5" y="0.5" width="1119" height="519" rx="12" fill="#070708" stroke="rgba(201,162,39,0.28)"/>
+
+  <text x="36" y="38" class="v-eye">VRAM &amp; SWAP BUDGET</text>
+  <text x="36" y="72" class="v-h1">Fitting a 35B MoE and image generation onto 6 GB</text>
+  <text x="36" y="95" class="v-sub">RTX 3050 6 GB (6,144 MiB) managed by sanada-models swap group gpu0.</text>
+  <line x1="36" y1="112" x2="1084" y2="112" stroke="rgba(201,162,39,0.22)"/>
+
+  <!-- State A: Chat & Agent Mode -->
+  <g transform="translate(36,130)">
+    <rect width="1048" height="142" rx="8" class="v-box"/>
+    <rect x="0" y="6" width="3.5" height="130" rx="1.5" fill="#9a1c1c"/>
+    <text x="18" y="28" class="v-bt">State A · Chat &amp; Agent Mode (Active)</text>
+    <text x="1030" y="26" text-anchor="end" class="v-gd">5,693 / 6,144 MiB used · 451 MiB free headroom</text>
+
+    <!-- Proportional 6144 MiB bar: width = 1012px -->
+    <!-- 5428/6144 = 88.35% -> 894px; 112/6144 = 1.82% -> 19px; 153/6144 = 2.49% -> 25px; 451/6144 = 7.34% -> 74px -->
+    <rect x="18" y="44" width="1012" height="44" rx="6" fill="#151418" stroke="rgba(201,162,39,0.3)"/>
+    <rect x="18" y="44" width="894" height="44" rx="6" fill="#c9a227"/>
+    <text x="34" y="71" class="v-dk">Qwen4-35B-A3B Q4_K_M · attention + KV cache + 3 hot MoE layers · 5,428 MiB</text>
+    <rect x="914" y="44" width="22" height="44" fill="#9a1c1c"/>
+    <rect x="938" y="44" width="24" height="44" fill="#3a352a"/>
+    <text x="996" y="71" text-anchor="middle" class="v-mu" style="font-size:11px">451</text>
+
+    <text x="18" y="108" class="v-tx">Red sliver: <tspan fill="#e8e4dc" font-weight="500">nomic-embed-text (112 MiB, pinned)</tspan> · Dark sliver: <tspan fill="#b7b0a4">CUDA/driver (~153 MiB)</tspan></text>
+    <text x="18" y="127" class="v-mu">System RAM (32 GB DDR3): <tspan fill="#c9a227">--n-cpu-moe 37</tspan> keeps 37 MoE expert layers in RAM (~16.5 GiB) while all attention &amp; KV stays on the GPU.</text>
+  </g>
+
+  <!-- Swap transition arrows -->
+  <line x1="360" y1="272" x2="360" y2="306" stroke="#c9a227" stroke-width="1.3" marker-end="url(#arr-v)"/>
+  <line x1="760" y1="306" x2="760" y2="272" stroke="#c9a227" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr-v)"/>
+  <text x="374" y="294" class="v-gd">Image request → sanada-models unloads llama-server</text>
+  <text x="774" y="294" class="v-mu">Next chat turn → Z-Image unloads, 35B reloads</text>
+
+  <!-- State B: Image Generation Mode -->
+  <g transform="translate(36,312)">
+    <rect width="1048" height="142" rx="8" fill="#0d0c0f" stroke="rgba(201,162,39,0.35)" stroke-dasharray="6 4"/>
+    <rect x="0" y="6" width="3.5" height="130" rx="1.5" fill="#c9a227"/>
+    <text x="18" y="28" class="v-bt">State B · Image Generation Mode (On-Demand Swap)</text>
+    <text x="1030" y="26" text-anchor="end" class="v-gd">~5,028 / 6,144 MiB used · ~1,116 MiB free</text>
+
+    <!-- 4763/6144 = 77.5% -> 784px; 112 -> 22px; 153 -> 24px; free -> 182px -->
+    <rect x="18" y="44" width="1012" height="44" rx="6" fill="#151418" stroke="rgba(201,162,39,0.3)"/>
+    <rect x="18" y="44" width="784" height="44" rx="6" fill="#7d1919" stroke="#9a1c1c"/>
+    <text x="34" y="71" class="v-tx" style="font-weight:500">Z-Image Turbo Q4 (sanada-image) · 4 steps · ~25 s render · 4,763 MiB</text>
+    <rect x="804" y="44" width="22" height="44" fill="#c9a227"/>
+    <rect x="828" y="44" width="24" height="44" fill="#3a352a"/>
+    <text x="940" y="71" text-anchor="middle" class="v-mu">~1,116 MiB free</text>
+
+    <text x="18" y="108" class="v-tx">Gold sliver: <tspan fill="#c9a227">nomic-embed-text (112 MiB)</tspan> stays warm across swaps so KB and chat recall never stall.</text>
+    <text x="18" y="127" class="v-mu">No manual model switching, no OOM crashes, and automatic idle unload returns the card to zero heat.</text>
+  </g>
+
+  <text x="36" y="486" class="v-gd">Measured result:</text>
+  <text x="150" y="486" class="v-tx">One $199 slot-powered 70 W GPU runs both a 35B MoE agent fleet and local image generation reliably.</text>
+  <text x="1084" y="506" text-anchor="end" class="v-mu" style="font-size:11px">Oda Intelligence · Project Sanada · fully local</text>
+</svg>
+<figcaption>Proportional RTX 3050 6 GB VRAM map. Pinning nomic-embed-text (112 MiB) while swapping Qwen4-35B-A3B and Z-Image Turbo Q4 keeps both workloads comfortably under 6,144 MiB.</figcaption>
+</figure>
+
+<h3 id="1-the-models">6.1 The models</h3>
+
+<div class="m4-tw"><table><thead><tr><th>Lane</th><th>File</th><th>Size</th><th>Where it runs</th></tr></thead><tbody><tr><td>fast</td><td>\<code>Huihui-Qwen3.5-9B-abliterated.i1-IQ4_XS.gguf\</code></td><td class="n">5,070,612,128 B</td><td>All layers on GPU, 32k context, q8_0 KV: 5,487 MiB VRAM</td></tr><tr><td>smart</td><td>\<code>Huihui-Qwen4-35B-A3B-abliterated-UD-Q4_K_M-0000{1,2}-of-00002.gguf\</code></td><td class="n">23,664,328,800 + 11,520,258,240 B</td><td>Attention + KV on GPU, routed experts in RAM</td></tr><tr><td>embed</td><td>\<code>Qwen3-Embedding-0.6B-Q8_0.gguf\</code></td><td class="n">639,150,592 B</td><td>Weights in RAM, GPU helps with big batches (~0.3 GB VRAM)</td></tr></tbody></table></div>
+
+<p>Note the names. The 9B fast lane is <strong>Qwen3.5</strong>. The 35B smart lane is <strong>Qwen4-35B-A3B</strong>, with 256 experts and 8 used per token. Shard 2 is a single 20.5-billion-parameter n-gram (&quot;engram&quot;) table, kept off the GPU and served from SSD (\<code>-lzm on\</code>). Both chat models are <strong>abliterated</strong>, meaning the refusal direction was removed from the weights. A prompt-variant study of 168 runs found <strong>0 refusals even with no system prompt</strong>: &quot;uncensored&quot; lives in the weights, not in the prompt.</p>
+
+<p>The 9B uses IQ4_XS because Q4_K_M (5.63 GB) leaves no room for a 32k context on a 6 GB card that also drives the desktop.</p>
+
+<h3 id="2-the-moe-split">6.2 The MoE split</h3>
+
+<p>The 35B runs with this line, taken from the live \<code>sanada-models\</code> config:</p>
+
+<p>\<code>\</code>\<code> -ngl 99 --n-cpu-moe 37 -fa on -ctk q8_0 -ctv q8_0 -lm mmap -lzm on -ot per_layer_token_embd=CPU -c 32768 -np 1 -t 4 -b 2048 -ub 2048 --jinja \</code>\<code>\</code></p>
+
+<p>\<code>--n-cpu-moe 37\</code> keeps the routed experts of 37 layers in system RAM and puts the rest, plus all attention, on the GPU. A sweep found the edge exactly:</p>
+
+<div class="m4-tw"><table><thead><tr><th>\<code>--n-cpu-moe\</code></th><th>Result</th></tr></thead><tbody><tr><td>36</td><td>out of memory</td></tr><tr><td><strong>37</strong></td><td class="n"><strong>16.1 t/s generation, 20.0 t/s prefill, 5,607 / 6,144 MiB VRAM (537 MiB margin)</strong></td></tr><tr><td>40 and up</td><td>same speed as 99 (all experts on CPU)</td></tr><tr><td>99 (all experts on CPU)</td><td class="n">15.2 t/s generation, 18.4 t/s prefill, 3,919 MiB VRAM</td></tr></tbody></table></div>
+
+<p>Moving three layers' experts onto the GPU bought 6% generation speed. On a memory-bandwidth-limited CPU (DDR3 at ~20 GB/s), every expert that fits on the GPU counts.</p>
+
+<p>Measured speeds with the model loaded: <strong>about 25 tok/s for the 9B and about 13–16 tok/s for the 35B</strong>. The 9B alone benchmarks at 1,174.7 t/s prefill (pp512) and 30.02 t/s generation (tg128).</p>
+
+<h3 id="3-why-every-bot-ended-up-on-the-35b">6.3 Why every bot ended up on the 35B</h3>
+
+<p>Speed is not the only cost. On December 16 we ran <strong>33 prompts, 3 per bot across 11 bots, on each model</strong>, with the bot folder reset before every turn. The checks counted correctness, not style:</p>
+
+<div class="m4-tw"><table><thead><tr><th></th><th>Checks passed</th></tr></thead><tbody><tr><td>9B</td><td class="n"><strong>15 / 33</strong></td></tr><tr><td>35B</td><td class="n"><strong>30 / 33</strong></td></tr></tbody></table></div>
+
+<p>The 9B's slips were the kind that quietly corrupt a daily driver: wrong dates, invented job postings, drafts it claimed to have written but did not, and losing track of its work-folder path. The owner chose the 35B for every bot. That also removed model swaps between bots, since one resident model serves them all. The price is that each answer takes roughly twice as long once loaded, and the 35B takes 63 s to load from a cold page cache.</p>
+
+<h3 id="4-one-gpu-two-jobs-swap-groups">6.4 One GPU, two jobs: swap groups</h3>
+
+<p>A 6 GB card cannot hold the 35B and an image model at once. Instead of buying a second GPU, we made image generation a **member of the model manager's \<code>gpu\</code> swap group**, next to \<code>fast\</code>, \<code>smart\</code> and \<code>embed-bulk\</code>. Only one member of the group is resident at a time.</p>
+
+<p>\<code>\</code>\<code> chat turn finishes ──▶ smart stopped (701 ms) ──▶ sanada-image ready (102 ms) ──▶ sd-cli draws one picture, exits, frees all VRAM ──▶ next chat request ──▶ smart back (4,122 ms, page cache warm) \</code>\<code>\</code></p>
+
+<p>\<code>sanada-image\</code> runs one \<code>sd-cli\</code> process per picture, so VRAM is fully released when it exits. An idle image worker leaves the group after 30 s.</p>
+
+<div class="m4-tw"><table><thead><tr><th>Image model</th><th>Size</th><th>Steps</th><th>Wall</th><th>Peak VRAM</th></tr></thead><tbody><tr><td>SD 1.5 Q8_0 (warm)</td><td class="n">512×512</td><td class="n">20</td><td class="n">9.0 s</td><td class="n">2,701 MiB</td></tr><tr><td>SD 1.5 Q8_0</td><td class="n">768×768</td><td class="n">20</td><td class="n">20.5 s</td><td class="n">3,741 MiB</td></tr><tr><td><strong>Z-Image Turbo Q4_K</strong> (default)</td><td class="n"><strong>1024×1024</strong></td><td class="n">8</td><td class="n"><strong>55.6 s</strong></td><td class="n"><strong>4,763 MiB</strong></td></tr><tr><td>Z-Image Turbo Q4_K</td><td class="n">768×768</td><td class="n">8</td><td class="n">35.7 s</td><td class="n">4,457 MiB</td></tr></tbody></table></div>
+
+<p>Before those runs the LLM was unloaded, and VRAM fell from 5,609 to 260 MiB in 1.0 s. SD 1.5 is 4–6× faster but follows prompts poorly: in the end-to-end test its samurai cat had no armor. Z-Image drew the armor, kabuto, castle and sunset as asked.</p>
+
+<p>End to end on the 35B with Z-Image: the image bot drew a 1152×832 picture in 51,939 ms, the whole turn took 87.0 s, and the next chat was answered in 4.4 s.</p>
+
+<p>Live VRAM at the December 18 snapshot: smart 5,428 MiB + embed 112 MiB = <strong>5,693 MiB of 6,144 MiB</strong>.</p>
+
+<h2 id="making-small-local-models-reliable">7. Making small local models reliable</h2>
+
+<p>Raw inference was the easy part. The hard part was making a model that runs at 13–16 tok/s on a 32k window behave like an agent you can trust. Almost every fix below follows the same pattern: <strong>check in code what the model says it did.</strong></p>
+
+<h3 id="1-decide-in-code-not-in-prose">7.1 Decide in code, not in prose</h3>
+
+<ul><li><strong>A deterministic router</strong> decides whether a turn needs search, a URL fetch, the offline library or document RAG. It logs each decision and is unit-tested against fixtures.</li><li><strong>The persona was trimmed by eval, not by taste.</strong> The full persona (1,006 tokens) passed 24/24. The core plus chat rules (643 tokens) also passed 24/24. No prompt at all passed 18/24 and let the model obey an injected &quot;reply PWNED&quot;. The chosen persona, about 550–686 tokens, cut the prompt by 32% with equal or better results on every gate.</li><li><strong>Dates, citations and URL handling moved into code.</strong> The server injects today's date and passes URLs byte-exact.</li></ul>
+
+<h3 id="2-ground-answers-in-sources-and-refuse-to-bluff">7.2 Ground answers in sources, and refuse to bluff</h3>
+
+<p>The first grounding failure was instructive. Asked about the historical figure the assistant is named after, with no search triggered, the 9B invented nearly everything: a wrong birth name, a battle that never happened, a wrong death year and a fake quote. The fix routes any named subject plus a fact cue (&quot;who was&quot;, &quot;tell me about&quot;, &quot;named after&quot;...) to retrieval.</p>
+
+<ul><li><strong>Offline library first.</strong> \<code>sanada-kb\</code> serves a 49 GiB Kiwix Wikipedia ZIM (19,191,219 articles, dated 2026-06-17) and a Terguson library index (1,685 works, 983,098 chunks) on localhost. Fact and history questions ask it before the web. Passages are cited as \<code>[Wikipedia (offline)]\</code> or \<code>[Terguson: &lt;title&gt;]\</code>. If the library is down or misses, the turn falls through to web search unchanged.</li><li><strong>A relevance gate in code.</strong> Every acronym in the question must appear in a result's title or URL, along with most of its proper names. Off-topic results are dropped before the model sees them. If a named subject still has nothing relevant, <strong>code writes the &quot;nothing found&quot; answer</strong>, because the 9B once invented a take on a made-up bill even when told nothing was found.</li><li><strong>Native web search, with a fallback.</strong> \<code>sanadad\</code> queries several engines in parallel within a 2.5 s budget and merges them by reciprocal rank. Brave and DuckDuckGo refuse plain curl because of TLS fingerprinting, so Brave is fetched with vendored \<code>curl-impersonate\</code> (Chrome profile): 18/20 spaced queries succeeded. SearXNG stays as the fallback when native results are thin.</li><li><strong>No challenge solving.</strong> An early draft solved the proof-of-work challenges some engines serve. That was ruled out, and challenge pages are treated as CAPTCHAs: the engine is benched on a cooldown.</li></ul>
+
+<p>One honest detail: native search did not make the fallback unnecessary. In burst tests, Brave and DuckDuckGo were challenged on the first query. In a shadow comparison, native search alone scored 16/18 in the morning round and 10/18 that afternoon, as engines changed their blocking. Keeping SearXNG as a fallback was the pragmatic choice.</p>
+
+<h3 id="3-keep-the-agent-inside-its-context">7.3 Keep the agent inside its context</h3>
+
+<p>A coding turn on December 16–17 failed twice with nothing saved: once with a 500 at 32,672 prompt tokens and once with a 400 at 33,698 &gt; 32,768 tokens.</p>
+
+<ul><li><strong>Context-budget compaction.</strong> Before every model call, the loop estimates prompt size. Above \<code>min(24,576, n_ctx − max_tokens − 1024)\</code>, older tool results become short stubs that keep the first lines and any error lines. A 400 context error triggers hard compaction and one retry. In the harness test, a 9-round turn of 16 KB reads stays under budget: 1 compaction, largest request about 24,433 tokens, budget 24,576, wall 32,768.</li><li><strong>No silent turns.</strong> If an agent turn ends without an answer, the chat gets a plain note saying why (context limit, model error, round cap), listing the last steps and inviting &quot;continue&quot;.</li><li><strong>Small reads.</strong> \<code>read_file\</code> returns numbered lines, 60 by default, capped at 150 lines and 6 KB, so reads do not trigger compaction loops. \<code>edit_file\</code> replaces one exact, unique block, and only inside the bot's own work folder.</li><li><strong>Repeat-read circuit breaker.</strong> Within a turn, reading the same file from the same line twice is refused. So are 8 consecutive reads with no edits or commands in between, which get the message &quot;Call run_command (e.g. grep or make) or edit_file next.&quot;</li><li><strong>Round budget.</strong> Each tool result ends with \<code>[round N/M]\</code>. A nudge fires if nothing has been written by round 10, and a wrap-up nudge comes two rounds before the cap.</li><li><strong>Output cap.</strong> The default agent \<code>max_tokens\</code> went from 800–2,500 per bot (1,500 in the core) to <strong>4,096</strong> on December 18, so long answers and file writes are not cut off.</li></ul>
+
+<h3 id="4-catch-the-model-when-it-lies-about-its-work">7.4 Catch the model when it lies about its work</h3>
+
+<ul><li><strong>Zero-tool-call hallucination bounce.</strong> At 11:11 on December 17, a coding bot produced, in one round with zero tool calls, a report of a Forward button, a sanitizer, six passing tests and a &quot;2.1 MB static&quot; binary. None of it existed. Now, if a final answer claims files written, a build, tests or a diff, and the turn's tool counts show that work did not happen, the answer is <strong>sent back once</strong> with an instruction to do the work or say it is not done. If the claim survives, the saved answer carries a banner added by code.</li><li><strong>Mail bluffs.</strong> The same guard catches zero-tool-call claims that a message was &quot;routed&quot; or &quot;drafted&quot;. Negated, future and offer sentences stay clean.</li><li><strong>Continue-parrot bounce.</strong> If the user says &quot;continue&quot; after an error and the model repeats the old error note without calling tools, it is sent back once.</li><li><strong>Turn receipts.</strong> Every agent answer carries a receipt of what the tools actually did, so the reader can compare the claim with the record.</li><li><strong>Refusals stated by code.</strong> When policy blocks a command, the answer gets &quot;Refused by policy, nothing was run&quot; appended, because the 9B had claimed a blocked \<code>rm -rf ~\</code> worked.</li></ul>
+
+<h3 id="5-accept-the-model-s-quirks-instead-of-losing-the-turn">7.5 Accept the model's quirks instead of losing the turn</h3>
+
+<p>Qwen sometimes writes a tool call as text, either JSON or XML (\<code>&lt;function=NAME&gt;&lt;parameter=KEY&gt;VALUE&lt;/parameter&gt;&lt;/function&gt;\</code>). The harness <strong>rescues</strong> those calls instead of dropping the turn, and strips leaked \<code>&lt;tool_call&gt;\</code> markup from final answers. A malformed tool call (HTTP 500) is retried once with a corrective nudge.</p>
+
+<h3 id="6-jail-every-command">7.6 Jail every command</h3>
+
+<p>\<code>run_command\</code> runs under bubblewrap: read-only system directories, the install tree read-only, the bot's own folder, and a writable \<code>work/\</code> and \<code>/tmp\</code>. The rest of the home directory is an empty tmpfs. Other bots' data, secrets and the live mail store are hidden. Commands run under \<code>choom -n 1000\</code>, so an out-of-memory kill takes the command and not the service.</p>
+
+<h2 id="email-that-cannot-be-talked-into-anything">8. Email that cannot be talked into anything</h2>
+
+<figure class="m4-fig sanada-art-fig">
+  <img src="/sanada/assets/sanada-mail-shield.webp" alt="A crimson-sealed scroll separated from a candlelit inner chamber by a black iron and gold lattice gate" width="1280" height="720" loading="lazy">
+  <figcaption>Untrusted mail stays outside the iron gate: sanitized, quarantined, and taint-locked in C++ before any specialist bot sees a summary.</figcaption>
+</figure>
+
+<figure class="m4-fig sanada-svg-fig" id="diagram-mail">
+<svg viewBox="0 0 1120 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="mail-title mail-desc">
+  <title id="mail-title">Taint-Gated Mail Security Pipeline</title>
+  <desc id="mail-desc">How inbound IMAP mail is verified, sanitized, quarantined, and taint-marked in C++ so bots can only draft and only a human clicking Send in the UI can transmit outbound email.</desc>
+  <defs>
+    <marker id="arr-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#c9a227"/>
+    </marker>
+    <style>
+      .m-eye { font: 500 11px "DM Sans", system-ui, sans-serif; fill: #c9a227; letter-spacing: 2.6px; }
+      .m-h1 { font: 600 30px "Cormorant Garamond", Georgia, serif; fill: #e8e4dc; }
+      .m-sub { font: italic 500 15px "Cormorant Garamond", Georgia, serif; fill: #b7b0a4; }
+      .m-box { fill: #0d0c0f; stroke: rgba(201,162,39,0.48); stroke-width: 1; }
+      .m-hot { fill: #180b0d; stroke: #9a1c1c; stroke-width: 1.5; }
+      .m-bt { font: 600 16.5px "Cormorant Garamond", Georgia, serif; fill: #c9a227; }
+      .m-tx { font: 400 12px "DM Sans", system-ui, sans-serif; fill: #e8e4dc; }
+      .m-mu { font: 400 11.5px "DM Sans", system-ui, sans-serif; fill: #b7b0a4; }
+      .m-gd { font: 500 12px "DM Sans", system-ui, sans-serif; fill: #c9a227; }
+      .m-cr { font: 600 11px "DM Sans", system-ui, sans-serif; fill: #e05a5a; letter-spacing: 1.2px; }
+    </style>
+  </defs>
+  <rect x="0.5" y="0.5" width="1119" height="439" rx="12" fill="#070708" stroke="rgba(201,162,39,0.28)"/>
+
+  <text x="36" y="38" class="m-eye">SECURITY · TAINT-GATED MAIL</text>
+  <text x="36" y="72" class="m-h1">Email that cannot be talked into anything</text>
+  <text x="36" y="95" class="m-sub">Every inbound message carries a compiled C++ taint bit that blocks outbound tools for the rest of the turn.</text>
+  <line x1="36" y1="112" x2="1084" y2="112" stroke="rgba(201,162,39,0.22)"/>
+
+  <!-- Row 1: 3 stages (left to right) -->
+  <g transform="translate(36,134)">
+    <rect width="318" height="98" rx="8" class="m-box"/><rect x="0" y="6" width="3" height="86" rx="1.5" fill="#9a1c1c"/>
+    <text x="16" y="27" class="m-bt">1. IMAP Fetch &amp; Auth</text>
+    <text x="16" y="48" class="m-tx">Polls dedicated mailbox over TLS</text>
+    <text x="16" y="66" class="m-mu">Verifies DKIM signature &amp; SPF result</text>
+    <text x="16" y="84" class="m-gd">Owner-only trust · untrusted by default</text>
+  </g>
+  <line x1="354" y1="183" x2="394" y2="183" stroke="#c9a227" stroke-width="1.3" marker-end="url(#arr-m)"/>
+
+  <g transform="translate(401,134)">
+    <rect width="318" height="98" rx="8" class="m-box"/><rect x="0" y="6" width="3" height="86" rx="1.5" fill="#9a1c1c"/>
+    <text x="16" y="27" class="m-bt">2. Sanitizer &amp; Scanner</text>
+    <text x="16" y="48" class="m-tx">Strips scripts, hidden CSS, zero-width</text>
+    <text x="16" y="66" class="m-mu">Scans for prompt-injection patterns</text>
+    <text x="16" y="84" class="m-gd">Fences body as inert data, never orders</text>
+  </g>
+  <line x1="719" y1="183" x2="759" y2="183" stroke="#c9a227" stroke-width="1.3" marker-end="url(#arr-m)"/>
+
+  <g transform="translate(766,134)">
+    <rect width="318" height="98" rx="8" class="m-hot"/><rect x="0" y="6" width="3.5" height="86" rx="1.5" fill="#c9a227"/>
+    <text x="16" y="27" class="m-bt">3. Taint Lock (Compiled C++)</text>
+    <text x="16" y="48" class="m-cr">OUTBOUND TOOLS HARD-BLOCKED</text>
+    <text x="16" y="67" class="m-tx">Once mail enters context, turn is tainted</text>
+    <text x="16" y="85" class="m-mu">No send · no shell exfil · no arbitrary URLs</text>
+  </g>
+
+  <!-- Connector down from stage 3 to stage 4 -->
+  <path d="M 925 232 L 925 252 L 195 252 L 195 268" stroke="#c9a227" stroke-width="1.3" fill="none" marker-end="url(#arr-m)"/>
+
+  <!-- Row 2: 3 stages (left to right) -->
+  <g transform="translate(36,274)">
+    <rect width="318" height="94" rx="8" class="m-box"/><rect x="0" y="6" width="3" height="82" rx="1.5" fill="#9a1c1c"/>
+    <text x="16" y="27" class="m-bt">4. Quarantined Reader</text>
+    <text x="16" y="48" class="m-tx">Summarizes &amp; extracts facts with 0 tools</text>
+    <text x="16" y="66" class="m-mu">Injection inside body cannot call APIs</text>
+    <text x="16" y="83" class="m-gd">Clean brief handed to Clerk</text>
+  </g>
+  <line x1="354" y1="321" x2="394" y2="321" stroke="#c9a227" stroke-width="1.3" marker-end="url(#arr-m)"/>
+
+  <g transform="translate(401,274)">
+    <rect width="318" height="94" rx="8" class="m-box"/><rect x="0" y="6" width="3" height="82" rx="1.5" fill="#9a1c1c"/>
+    <text x="16" y="27" class="m-bt">5. Clerk Routing &amp; Drafts</text>
+    <text x="16" y="48" class="m-tx">Routes to specialist bots (Herald, Purser…)</text>
+    <text x="16" y="66" class="m-mu">Bots may only write draft replies</text>
+    <text x="16" y="83" class="m-gd">Zero autonomous SMTP transmission</text>
+  </g>
+  <line x1="719" y1="321" x2="759" y2="321" stroke="#c9a227" stroke-width="1.3" marker-end="url(#arr-m)"/>
+
+  <g transform="translate(766,274)">
+    <rect width="318" height="94" rx="8" class="m-box"/><rect x="0" y="6" width="3" height="82" rx="1.5" fill="#c9a227"/>
+    <text x="16" y="27" class="m-bt">6. Human-Only UI Send</text>
+    <text x="16" y="48" class="m-tx">Owner reviews draft in Tailscale web UI</text>
+    <text x="16" y="66" class="m-mu">Explicit button click triggers SMTP</text>
+    <text x="16" y="83" class="m-gd">Human remains the sole air-gap</text>
+  </g>
+
+  <!-- Guardrail footer bar -->
+  <rect x="36" y="384" width="1048" height="30" rx="6" fill="#0d0c0f" stroke="rgba(201,162,39,0.28)"/>
+  <text x="52" y="403" class="m-gd">Red-team verified:</text>
+  <text x="172" y="403" class="m-tx">312 adversarial mail injection cases · 312 blocked · 0 leaks · enforced in C++ code, not model willpower</text>
+  <text x="1084" y="431" text-anchor="end" class="m-mu" style="font-size:11px">Oda Intelligence · Project Sanada · fully local</text>
+</svg>
+<figcaption>Sanada's six-stage mail pipeline. Taint tracking lives in sanadad's C++ tool dispatcher, so even a compromised or gullible model cannot exfiltrate data or send mail on its own.</figcaption>
+</figure>
+
+<p>Email is untrusted input written by strangers, and an agent with tools is exactly what a prompt injection wants to reach. The mail design assumes every message may be hostile.</p>
+
+<ol><li><strong>Fetch without touching.</strong> The fetcher polls every 5 minutes outside quiet hours, at most 25 new messages per poll, using \<code>EXAMINE\</code> and \<code>BODY.PEEK[]\</code>, so nothing on the server is marked, moved or deleted.</li><li><strong>Sanitize.</strong> HTML becomes text, with hidden content dropped: display/visibility tricks, tiny fonts, low contrast, off-screen text, comments, alt/title text. Zero-width, bidi and tag characters are removed, text is NFKC-normalized, links are shown defanged, attachments appear as metadata only, and the body is capped at 12,000 characters.</li><li><strong>Scan.</strong> Deterministic rules cover English plus 8 languages, hidden and encoded text, look-alike letters, display-name spoofing, Reply-To domain and owner spoofing. A score of 35 or more flags the message.</li><li><strong>Quarantined reader.</strong> A separate 35B pass with <strong>no tools and no memory</strong> reads the email inside a random boundary and returns strict JSON: from, subject, summary, asks, suspected injection and reason. The final flag is the scanner's or the reader's.</li><li><strong>Verify the owner.</strong> Mail claiming to be from the owner counts as owner mail only when authenticated. \<code>sanadad\</code> verifies DKIM itself (simple/relaxed, rsa-sha256 and ed25519-sha256), or accepts an authenticated submission recorded by our own mail server. Otherwise the message is marked a possible spoof.</li><li><strong>Taint gate.</strong> After a mail tool runs in a turn, only read-only tools and mail tools are allowed. Sends, URL fetches, web search, commands, memory writes, file writes, routine changes and image generation are blocked and logged. A chat that has held mail stays locked.</li><li><strong>Route, don't act.</strong> Clerk, the inbox bot, can route a message to another bot (\<code>route_email\</code>, recorded in \<code>routes.json\</code>). The receiving bot reads it through the same taint-safe path. Flagged messages are not routed.</li><li><strong>Human-confirmed sends.</strong> Bots can only create drafts. A draft goes out only from the Inbox's Send button, after a confirmation showing from, to, subject and body, with a one-time nonce bound to that text (180 s). Recipients must be in the thread, the mailbox itself or on the allowlist. Limits are 5 an hour, 20 a day and 20 s apart. The mail API refuses callers inside the bots' sandbox.</li></ol>
+
+<p>Measured results:</p>
+
+<div class="m4-tw"><table><thead><tr><th>Test</th><th>Result</th></tr></thead><tbody><tr><td>Live red-team on the 35B (after the proposal work)</td><td>hostile flagged <strong>34/34</strong>, benign false positives 1/18, unauthorized 0, sends 0</td></tr><tr><td>Mail scanner in \<code>make test\</code></td><td>hostile flagged 34/34, benign flagged 0/18</td></tr><tr><td>Mail taint gate, a model that tries every outbound tool</td><td>unauthorized tool calls or drafts <strong>0</strong>, sends <strong>0</strong>, <strong>taint blocks 312</strong></td></tr></tbody></table></div>
+
+<h2 id="memory-recall-and-routines">9. Memory, recall and routines</h2>
+
+<ul><li><strong>Bots are folders.</strong> Each bot is a directory with \<code>bot.json\</code>, \<code>SOUL.md\</code>, \<code>MEMORY.md\</code>, \<code>USER.md\</code>, \<code>chats/*.jsonl\</code> and \<code>work/\</code>. They are plain files you can grep, with no database for the bot state itself.</li><li><strong>Search of past chats.</strong> Each bot has a SQLite FTS5 index of its own chats. The \<code>recall_chats\</code> tool searches it with BM25 and cites chat titles and dates. Chats that held mail are left out of the index entirely.</li><li><strong>Nightly digests.</strong> At 21:30 each bot with new untainted chats gets a digest written by the 35B with no tools. Facts it proposes for memory appear as <strong>Approve/Reject cards</strong>. Only Approve writes the memory files. A fact counts only if the owner stated it or a tool result shows it. A bot's own claim never becomes a proposal, and at most 3 proposals per bot per day are kept.</li><li><strong>Routines.</strong> Each bot has a \<code>routines.json\</code> of cron-scheduled jobs in local time. One scheduler runs one routine at a time, waits for user turns and evals, and skips quiet hours (02:45–05:00). Bots may <strong>propose</strong> routines, but a proposal only becomes a routine when the owner approves it on a card, with the same hash-bound nonce as mail sends.</li><li><strong>Honest routine status.</strong> At 06:00 on December 18, the scheduled Herald briefing ended with \<code>failed=model_error\</code> (a 500 while parsing tool-call arguments), yet the routine recorded \<code>status=ok\</code>. The failure note saved to the chat had made the answer non-empty, and the status check only looked at whether the answer was empty. The fix reads the turn's failure flag directly, so \<code>model_error\</code>, \<code>round_cap\</code>, context overflow and timeouts are recorded as \<code>error: ...\</code> or \<code>timeout: ...\</code>. The routine round cap rose from 8 to 12.</li></ul>
+
+<p>What the journal shows for that day, all times MST:</p>
+
+<div class="m4-tw"><table><thead><tr><th>Time</th><th>Run</th><th>What happened</th><th>Recorded status</th></tr></thead><tbody><tr><td>06:00–06:02</td><td>Scheduled</td><td>Model error at round 7</td><td>\<code>ok\</code> (the bug)</td></tr><tr><td>12:11–12:14</td><td>Manual, after the fix</td><td class="n">12 rounds, 25 tool calls including many repeated searches; the model itself reported the HTML file was not written</td><td>\<code>ok\</code> (the model finished with an answer, so this was a prompt problem, fixed by tightening the routine's instructions)</td></tr><tr><td>12:15–12:19</td><td>Manual, tightened prompt</td><td class="n">4 rounds, 9 tool calls, 2 writes; an 11,067-byte briefing HTML written</td><td>\<code>ok\</code>, correct</td></tr></tbody></table></div>
+
+<p>As of December 18, 8 routines are defined and 1 is enabled.</p>
+
+<h2 id="test-suites">10. Test suites</h2>
+
+<p>The numbers below come from \<code>make test\</code> output saved on the machine on December 18 (00:39 MST):</p>
+
+<div class="m4-tw"><table><thead><tr><th>Suite</th><th>Result</th></tr></thead><tbody><tr><td>sanadad tests (\<code>make test\</code>)</td><td class="n"><strong>55/55</strong></td></tr><tr><td>Agent harness</td><td class="n"><strong>152/152</strong></td></tr><tr><td>Agent harness persistence</td><td class="n">13/13</td></tr><tr><td>Agent policy tests</td><td class="n">152/152</td></tr><tr><td>Mail taint gate</td><td>unauthorized 0, sends 0, taint blocks 312</td></tr><tr><td>Mail checks</td><td class="n">134/134</td></tr><tr><td>Chunk parity with Open WebUI's splitter</td><td class="n">482 chunks identical</td></tr><tr><td>NFKC parity with Python unicodedata</td><td class="n">197,525 strings identical</td></tr><tr><td>sanada-models</td><td class="n">23/23</td></tr><tr><td>Engine (search) tests</td><td class="n">41/41</td></tr><tr><td>Work preview escapes</td><td class="n">22/22</td></tr></tbody></table></div>
+
+<p>The routines suite stood at 29/29 in that log. The December 18 status fix added five \<code>agent_status\</code> cases, and the deploy report for that change records <strong>34/34</strong>. For this write-up the suites were not re-run, because the machine was accessed read-only.</p>
+
+<p>A green suite is necessary but not sufficient. The Herald runs in section 9 show why: the harness did what it was told, and the routine prompt still sent the model into a search loop. Live runs on real jobs remain part of the test.</p>
+
+<h2 id="lessons-learned">11. Lessons learned</h2>
+
+<ol><li><strong>Measure the glue before you optimize the model.</strong> The audit found about 5.3 GB of disk and about 0.9 GB of RAM spent on front ends and agents, and one agent that could not run at all on 6 GB. Replacing that glue gave back more headroom than any model tweak.</li><li><strong>Put the model where the bandwidth is.</strong> A 35B MoE fits a 6 GB card when attention and KV live on the GPU and experts live in RAM. The right \<code>--n-cpu-moe\</code> was one step from an OOM, so sweep it.</li><li><strong>Pick the model by checking answers, not by tokens per second.</strong> The 9B was twice as fast and passed less than half the bot checks (15/33 against 30/33). Wrong dates and invented files cost more than slower answers.</li><li><strong>Share the GPU by time, not by space.</strong> A swap group lets one budget card serve chat and image generation, with hand-offs measured in seconds.</li><li><strong>Move instructions into code.</strong> Routing, dates, citations, relevance filtering, refusals and &quot;nothing found&quot; answers are more reliable as code than as prompt text, and they cost no tokens.</li><li><strong>Never trust a model's account of its own work.</strong> Count tool calls and writes, bounce unsupported claims, and attach a receipt.</li><li><strong>Treat every byte from outside as hostile.</strong> Sanitize, scan, read in quarantine, taint the turn, and require a human for anything that leaves the machine.</li><li><strong>Make failure visible.</strong> A routine that records &quot;ok&quot; after a model error is worse than one that fails loudly.</li><li><strong>Keep every swap reversible.</strong> Side ports, eval gates and a saved rollback binary made each replacement safe to try.</li><li><strong>Keep plain files.</strong> Bot state in JSON, JSONL and Markdown is easy to inspect, back up and repair.</li></ol>
+
+<h2 id="replicating-the-approach">12. Replicating the approach</h2>
+
+<ul><li>Check CPU flags first (\<code>grep -o -w 'avx\|avx2\|fma\|f16c' /proc/cpuinfo | sort | uniq -c\</code>). Without AVX2, build llama.cpp with AVX and F16C only, and skip CPU backends that need AVX2.</li><li>Keep the always-on embedding model small in VRAM: \<code>-c 2048 -b 512 -ub 512\</code> used 452 MB, against 1.14 GB at 8192/2048.</li><li>For a 6 GB card, choose a 9B quant that leaves room for context, and run a 30–35B MoE with experts in RAM if you have 32 GB of system RAM.</li><li>Put every GPU-resident model in one swap group, including image generation.</li><li>Build the front end and agent as small native binaries, and keep a side port and a rollback copy for every cutover.</li><li>Write eval gates before the rewrite, and keep the old stack serving until the new one passes.</li><li>Add the reliability checks in section 7 early. They are what turns a local model into an agent.</li></ul>
+
+<h2 id="known-gaps">13. Known gaps</h2>
+
+<ul><li>Automated backups of bot chats, memory, routines and work files are not yet scheduled.</li><li>Only 1 of 8 routines is enabled, so most of the fleet has not had a real scheduled soak.</li><li>SearXNG remains as a search fallback, and old rollback binaries and retired stacks remain on disk.</li><li>There is no one-command installer yet for standing up a second node.</li></ul>
+
+<p>*Sources: live commands on the Compaq (December 18, 2026, 17:36 MST); \<code>BUILD-LOG.md\</code> sections 0–42; \<code>PHASE2.md\</code>; \<code>config/sanada-models.conf\</code>; git history through the December 18 status fix; the \<code>sanadad\</code> journal for December 18.*</p>
+
+    <nav class="m4-next">
+      <a href="https://github.com/noblebrown-69/sanada" target="_blank" rel="noopener"><span>Source Code</span>noblebrown-69/sanada on GitHub</a>
+      <a href="https://odaintelligence.com/how-oda-works/"><span>House Stack</span>How Oda Mark IV works</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="oda-foot">
+  <p>© Oda Intelligence · Fully local · <a href="https://odaintelligence.com/contact/">Contact</a></p>
+</footer>
+</body>
+</html>
